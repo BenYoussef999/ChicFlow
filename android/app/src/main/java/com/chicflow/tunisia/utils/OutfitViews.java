@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -31,8 +32,8 @@ public final class OutfitViews {
             bg.setStroke(Math.round(density), Color.parseColor("#E8DCC8"));
             row.findViewById(R.id.pieceSwatch).setBackground(bg);
 
-            ((TextView) row.findViewById(R.id.pieceEmoji))
-                    .setText(ClothingOptions.categoryEmoji(item.getCategory()));
+            ((ImageView) row.findViewById(R.id.pieceEmoji))
+                    .setImageResource(ClothingOptions.categoryIcon(item.getCategory()));
             ((TextView) row.findViewById(R.id.pieceName)).setText(item.getName());
             ((TextView) row.findViewById(R.id.pieceMeta)).setText(
                     ClothingOptions.categoryLabel(item.getCategory()) + " \u00B7 " + item.getColor());

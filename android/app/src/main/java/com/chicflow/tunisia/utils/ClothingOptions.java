@@ -2,6 +2,8 @@ package com.chicflow.tunisia.utils;
 
 import android.graphics.Color;
 
+import com.chicflow.tunisia.R;
+
 /**
  * Fixed lists used by the wardrobe screens.
  * CATEGORY_KEYS must match the ENUM in the MySQL table clothing_items.
@@ -25,6 +27,11 @@ public final class ClothingOptions {
             "\uD83D\uDC5C",             // accessory (bag)
             "\uD83C\uDFF7\uFE0F"};      // other (tag)
 
+    // Vector icons shown on the cards (same order as CATEGORY_KEYS)
+    private static final int[] CATEGORY_ICONS = {
+            R.drawable.ic_shirt, R.drawable.ic_trousers, R.drawable.ic_jacket,
+            R.drawable.ic_shoes, R.drawable.ic_bag, R.drawable.ic_tag};
+
     public static final String[] COLOR_NAMES = {
             "Black", "White", "Grey", "Beige", "Brown", "Navy",
             "Blue", "Green", "Red", "Burgundy", "Pink", "Yellow"};
@@ -46,6 +53,10 @@ public final class ClothingOptions {
 
     public static String categoryEmoji(String key) {
         return CATEGORY_EMOJI[categoryIndex(key)];
+    }
+
+    public static int categoryIcon(String key) {
+        return CATEGORY_ICONS[categoryIndex(key)];
     }
 
     /** Label shown in the dropdown -> key stored in the item. Null if not a valid label. */
