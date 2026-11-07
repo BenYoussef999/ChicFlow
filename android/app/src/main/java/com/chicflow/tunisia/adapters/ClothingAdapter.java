@@ -3,6 +3,7 @@ package com.chicflow.tunisia.adapters;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -63,7 +64,7 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
         float density = holder.itemView.getResources().getDisplayMetrics().density;
 
         holder.swatch.setBackgroundColor(ClothingOptions.colorInt(item.getColor()));
-        holder.tvEmoji.setText(ClothingOptions.categoryEmoji(item.getCategory()));
+        holder.tvEmoji.setImageResource(ClothingOptions.categoryIcon(item.getCategory()));
         holder.tvName.setText(item.getName());
         holder.tvMeta.setText(ClothingOptions.categoryLabel(item.getCategory())
                 + " \u00B7 " + item.getColor());
@@ -71,7 +72,8 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
 
         holder.tvCheck.setVisibility(selected ? View.VISIBLE : View.GONE);
         holder.card.setStrokeColor(ContextCompat.getColor(holder.itemView.getContext(),
-                selected ? R.color.cf_violet : R.color.cf_beige_dark));        holder.card.setStrokeWidth(Math.round((selected ? 3 : 1) * density));
+                selected ? R.color.cf_violet : R.color.cf_beige_dark));
+        holder.card.setStrokeWidth(Math.round((selected ? 3 : 1) * density));
 
         holder.itemView.setOnClickListener(v -> listener.onItemClick(item));
     }
@@ -84,7 +86,8 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
     static class ViewHolder extends RecyclerView.ViewHolder {
         final MaterialCardView card;
         final View swatch;
-        final TextView tvEmoji, tvName, tvMeta, tvPrice, tvCheck;
+        final ImageView tvEmoji;
+        final TextView tvName, tvMeta, tvPrice, tvCheck;
 
         ViewHolder(@NonNull View itemView) {
             super(itemView);

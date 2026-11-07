@@ -25,12 +25,14 @@ javac --release 8 -nowarn -d "$WORK/json" "$JSON_DIR"/src/main/java/org/json/*.j
 
 echo "[2/4] compiling the app's sync code (plain Java part)"
 javac --release 8 -nowarn -cp "$WORK/json" -d "$WORK/out" \
-  "$SRC/models/ClothingItem.java" \
-  "$SRC/sync/SyncStatus.java" "$SRC/sync/LocalStore.java" "$SRC/sync/RemoteApi.java" \
-  "$SRC/sync/SyncResult.java" "$SRC/sync/SyncEngine.java" \
-  "$SRC/network/ApiException.java" "$SRC/network/Transport.java" \
-  "$SRC/network/ItemJson.java" "$SRC/network/RestRemoteApi.java" \
-  "$SRC/db/ItemSql.java" "$HERE/DumpSql.java" "$HERE/E2E.java" 2>&1 | grep -v "^Note:\|warning: \[options\]" || true
+  "$SRC/models/ClothingItem.java" "$SRC/models/Outfit.java" "$SRC/models/PlanRow.java" \
+  "$SRC/sync/SyncStatus.java" "$SRC/sync/LocalStore.java" "$SRC/sync/OutfitStore.java" "$SRC/sync/PlanStore.java" \
+  "$SRC/sync/RemoteApi.java" "$SRC/sync/SyncResult.java" "$SRC/sync/SyncSupport.java" \
+  "$SRC/sync/ItemSync.java" "$SRC/sync/OutfitSync.java" "$SRC/sync/PlanSync.java" "$SRC/sync/SyncEngine.java" \
+  "$SRC/network/ApiException.java" "$SRC/network/Transport.java" "$SRC/network/ItemJson.java" \
+  "$SRC/network/OutfitJson.java" "$SRC/network/RestRemoteApi.java" \
+  "$SRC/db/ItemSql.java" "$SRC/db/OutfitSql.java" "$SRC/db/PlanSql.java" \
+  "$HERE/DumpSql.java" "$HERE/E2E.java" 2>&1 | grep -v "^Note:\|warning: \[options\]" || true
 
 echo "[3/4] SQL statements, executed in SQLite"
 java -cp "$WORK/out" DumpSql > "$WORK/dump.txt"

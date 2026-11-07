@@ -1,7 +1,7 @@
 # Offline storage and synchronisation (design)
 
-Status: **wardrobe items** are synchronised. Outfits, purchases/budget and the weekly plan follow
-in the next increments, using the same engine.
+Status: **clothes, outfits and the weekly plan** are synchronised. Purchases/budget follow in the next
+increment, using the same engine.
 
 ## Goal
 The app must work without a connection, and the data on the phone (SQLite) must end up identical
@@ -36,6 +36,21 @@ plus `remote_id` (the server's id, empty until the server knows the row), `clien
    * pending local changes are **never** overwritten
    * rows deleted on the phone before their server id was known are looked up by `client_uuid` and deleted on the server
 
+## Outfits and the weekly plan: the id problem
+An outfit is made of clothes, and a plan day points to an outfit. The phone and the server number these
+records differently, so every reference has to be translated, and in the right order:
+
+1. **Clothes** are synchronised first (push, then pull).
+2. **Outfits** next. A new outfit is sent with the SERVER ids of its clothes, so it **waits** until all its
+   clothes exist on the server. When an outfit comes from the server, its item ids are translated back
+   to this phone's own ids.
+3. **The weekly plan** last (a day points to an outfit; it waits until that outfit is on the server).
+
+* Deleting the last clothing item of an outfit hides the outfit (and its plan day) at once; at the next sync it is deleted.
+* In an existing outfit only the "favorite" flag can change; it is synchronised like any other edit.
+* A plan day is either `synced`, `pending_set` (the user picked an outfit) or `pending_remove` (the user cleared the day).
+* Setting a day again replaces its outfit (one outfit per day, like the UNIQUE key on the server).
+
 ## When it runs
 After every local change · when the main screen opens (login) · when the network comes back ·
 when the user taps the status line on Home. Simultaneous requests are merged into one run.
@@ -56,6 +71,7 @@ when the user taps the status line on Home. Simultaneous requests are merged int
 * Photos are not synchronised yet (bonus feature).
 
 ## How it is tested
-`tests/sync/` : 47 checks run the exact SQL in SQLite; 60 checks run the real engine against the real
-PHP API and MySQL (offline, lost responses, edits during a sync, refused changes, two devices,
-expired login, privacy between users). Deliberately breaking the engine makes these tests fail.
+`tests/sync/` : 101 checks run the exact SQL in SQLite; 126 checks run the real engine against the real
+PHP API and MySQL (offline, lost responses, edits during a sync, refused changes, two devices with different
+local ids, clothes deleted from outfits, plan conflicts, expired login, privacy between users).
+Deliberately breaking the engine makes these tests fail (checked with 14 deliberate breaks).

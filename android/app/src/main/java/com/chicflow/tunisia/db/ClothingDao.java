@@ -130,8 +130,15 @@ public class ClothingDao implements LocalStore {
 
     @Override
     public void deleteRow(int localId) {
-        helper.getWritableDatabase().delete(ItemSql.TABLE, "local_id = ?",
-                new String[]{String.valueOf(localId)});
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.execSQL(OutfitSql.DELETE_LINKS_OF_ITEM, new Object[]{localId});   // the item leaves its outfits
+            db.delete(ItemSql.TABLE, "local_id = ?", new String[]{String.valueOf(localId)});
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     // ================================================================= helpers

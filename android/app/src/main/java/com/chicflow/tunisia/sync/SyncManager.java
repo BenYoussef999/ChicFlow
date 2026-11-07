@@ -11,6 +11,8 @@ import android.util.Log;
 import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.db.ClothingDao;
 import com.chicflow.tunisia.db.DatabaseHelper;
+import com.chicflow.tunisia.db.OutfitDao;
+import com.chicflow.tunisia.db.PlanDao;
 import com.chicflow.tunisia.network.ApiClient;
 import com.chicflow.tunisia.network.RestRemoteApi;
 import com.chicflow.tunisia.utils.SessionManager;
@@ -49,6 +51,8 @@ public class SyncManager {
     private final Context app;
     private final SessionManager session;
     private final ClothingDao dao;
+    private final OutfitDao outfitDao;
+    private final PlanDao planDao;
     private final RemoteApi remote;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -77,7 +81,10 @@ public class SyncManager {
     private SyncManager(Context app) {
         this.app = app;
         this.session = new SessionManager(app);
-        this.dao = new ClothingDao(DatabaseHelper.getInstance(app));
+        DatabaseHelper database = DatabaseHelper.getInstance(app);
+        this.dao = new ClothingDao(database);
+        this.outfitDao = new OutfitDao(database);
+        this.planDao = new PlanDao(database);
         this.remote = new RestRemoteApi(ApiClient.getInstance(app).asTransport());
     }
 
@@ -99,7 +106,7 @@ public class SyncManager {
         state = STATE_SYNCING;
         notifyListeners();
         try {
-            SyncResult result = new SyncEngine(dao, remote).sync(session.getUserId());
+            SyncResult result = new SyncEngine(dao, outfitDao, planDao, remote).sync(session.getUserId());
             if (result.authExpired) {
                 authExpired = true;
                 state = STATE_IDLE;
@@ -171,7 +178,8 @@ public class SyncManager {
         if (state == STATE_SYNCING) {
             return context.getString(R.string.sync_syncing);
         }
-        int pending = dao.countPending(session.getUserId());
+        int userId = session.getUserId();
+        int pending = dao.countPending(userId) + outfitDao.countPending(userId) + planDao.countPending(userId);
         String waiting = context.getResources().getQuantityString(R.plurals.sync_waiting, pending, pending);
 
         if (state == STATE_OFFLINE) {

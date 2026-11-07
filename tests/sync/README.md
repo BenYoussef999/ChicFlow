@@ -5,8 +5,8 @@ synchronising SQLite (phone) with MySQL (server).
 
 | Step | What it checks |
 |---|---|
-| SQL (`test_sql.py`) | the exact SQL strings of `ItemSql.java`, executed in SQLite: schema, unique keys, local edits, the "edited while syncing" rules, search / filter / sort, SQL-injection text |
-| Sync engine (`E2E.java`) | the real `SyncEngine` + `RestRemoteApi` + `ItemJson` talking to the **real PHP API and MySQL**: first sync, edit, delete, second device, offline, lost responses (no duplicates), edits during a sync, refused changes, conflicts, expired login, privacy between users |
+| SQL (`test_sql.py`) | the exact SQL strings of `ItemSql`, `OutfitSql` and `PlanSql`, executed in SQLite: schema, unique keys, local edits, the "edited while syncing" rules, which outfits and plan days are visible, search / filter / sort, SQL-injection text |
+| Sync engine (`E2E.java`) | the real `SyncEngine` (clothes, outfits, weekly plan) + `RestRemoteApi` + JSON mapping talking to the **real PHP API and MySQL**: first sync, edit, delete, a second device (local/server id translation), offline, lost responses (no duplicates), edits during a sync, refused changes, clothes deleted from outfits, conflicts, expired login, privacy between users |
 
 (The phone's database is replaced by a small in-memory copy that follows the same rules as the SQL.)
 
@@ -22,6 +22,6 @@ synchronising SQLite (phone) with MySQL (server).
 
 Expected end of the output:
 ```
-ALL 47 SQL CHECKS PASSED
-ALL 60 SYNC CHECKS PASSED
+ALL 101 SQL CHECKS PASSED
+ALL 126 SYNC CHECKS PASSED
 ```
