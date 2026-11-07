@@ -20,6 +20,7 @@ import com.chicflow.tunisia.models.DayPlan;
 import com.chicflow.tunisia.models.Outfit;
 import com.chicflow.tunisia.repository.OutfitRepository;
 import com.chicflow.tunisia.repository.WeekRepository;
+import com.chicflow.tunisia.sync.SyncManager;
 import com.chicflow.tunisia.utils.Occasions;
 import com.chicflow.tunisia.utils.WeekDays;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -28,7 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** My Week tab: assign a saved outfit to each day, change it or remove it. */
-public class WeekFragment extends Fragment {
+public class WeekFragment extends Fragment implements SyncManager.Listener {
 
     private final WeekRepository weekRepo = WeekRepository.getInstance();
     private final OutfitRepository outfitRepo = OutfitRepository.getInstance();
@@ -53,6 +54,24 @@ public class WeekFragment extends Fragment {
         rv.setLayoutManager(new LinearLayoutManager(requireContext()));
         adapter = new WeekDayAdapter(WeekDays.todayIso(), plan -> onDayClicked(plan));
         rv.setAdapter(adapter);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        SyncManager.getInstance().addListener(this);
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        SyncManager.getInstance().removeListener(this);
+    }
+
+    /** A sync brought changes (or sent ours): redraw the week. */
+    @Override
+    public void onSyncChanged() {
+        refresh();
     }
 
     @Override

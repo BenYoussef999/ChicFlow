@@ -13,6 +13,7 @@ import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.adapters.OutfitAdapter;
 import com.chicflow.tunisia.models.Outfit;
 import com.chicflow.tunisia.repository.OutfitRepository;
+import com.chicflow.tunisia.sync.SyncManager;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -20,7 +21,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.List;
 
 /** Lists saved outfits (all, or favorites only). Heart = favorite, bin = delete. */
-public class SavedOutfitsActivity extends AppCompatActivity {
+public class SavedOutfitsActivity extends AppCompatActivity implements SyncManager.Listener {
 
     private final OutfitRepository repo = OutfitRepository.getInstance();
 
@@ -56,6 +57,24 @@ public class SavedOutfitsActivity extends AppCompatActivity {
         rv.setAdapter(adapter);
 
         chipGroup.setOnCheckedStateChangeListener((group, checkedIds) -> refresh());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        SyncManager.getInstance().addListener(this);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        SyncManager.getInstance().removeListener(this);
+    }
+
+    /** A sync brought changes (or sent ours): redraw the list. */
+    @Override
+    public void onSyncChanged() {
+        refresh();
     }
 
     @Override

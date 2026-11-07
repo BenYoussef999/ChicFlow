@@ -165,5 +165,183 @@ check(names("1|'; DROP TABLE clothing_items;--|null|null|0") == [], 'DROP TABLE 
 check(db.execute("SELECT COUNT(*) FROM clothing_items").fetchone()[0] == 11, '... and the table is still there')
 check(len(run('2||null|null|0')[0]) == 1, 'user 2 sees only his own item')
 
+
+# =====================================================================================
+#                                   OUTFITS
+# =====================================================================================
+print("\n-- outfits and outfit_items --")
+db = sqlite3.connect(':memory:')
+for key in ('CREATE_TABLE', 'CREATE_INDEX_UUID', 'CREATE_INDEX_REMOTE', 'O_CREATE_TABLE', 'O_CREATE_INDEX_UUID',
+            'O_CREATE_INDEX_REMOTE', 'O_CREATE_LINKS', 'O_CREATE_INDEX_LINKS_ITEM', 'P_CREATE_TABLE'):
+    db.execute(sql[key]); db.execute(sql[key])            # twice: onUpgrade runs it again
+check(True, 'outfit / link / plan tables created; running the schema twice is harmless')
+
+def new_item(user, uuid, status='synced', remote=None):
+    cur = db.execute("INSERT INTO clothing_items (user_id, remote_id, client_uuid, name, category, color, price, photo_url, date_added, sync_status, version) "
+                     "VALUES (?,?,?,?,?,?,?,NULL,?,?,1)", (user, remote, uuid, 'Item ' + uuid, 'shirt', 'Red', 1.0, '2026-01-01', status))
+    return cur.lastrowid
+
+def new_outfit(user, uuid, items, status='pending_create', remote=None, version=1, fav=0, name='Outfit'):
+    cur = db.execute("INSERT INTO outfits (user_id, remote_id, client_uuid, name, occasion, explanation, source, is_favorite, sync_status, version) "
+                     "VALUES (?,?,?,?,?,NULL,'rules',?,?,?)", (user, remote, uuid, name, 'work', fav, status, version))
+    for it in items:
+        db.execute(sql['O_INSERT_LINK'], (cur.lastrowid, it))
+    return cur.lastrowid
+
+def orow(local_id):
+    return db.execute("SELECT remote_id, sync_status, version, is_favorite FROM outfits WHERE local_id=?", (local_id,)).fetchone()
+
+def ids(query, args):
+    return [r[0] for r in db.execute(sql[query], args).fetchall()]
+
+i1 = new_item(1, 'i1'); i2 = new_item(1, 'i2'); i3 = new_item(1, 'i3'); j1 = new_item(2, 'j1')
+o1 = new_outfit(1, 'o1', [i1, i2])
+check(db.execute("SELECT COUNT(*) FROM outfit_items WHERE outfit_local_id=?", (o1,)).fetchone()[0] == 2, 'outfit saved with its 2 clothes')
+db.execute(sql['O_INSERT_LINK'], (o1, i1))
+check(db.execute("SELECT COUNT(*) FROM outfit_items WHERE outfit_local_id=?", (o1,)).fetchone()[0] == 2, 'inserting the same link twice is ignored (no error, no duplicate)')
+try:
+    new_outfit(1, 'o1', [i1]); dup = False
+except sqlite3.IntegrityError:
+    dup = True
+check(dup, 'same user + same outfit client_uuid is refused')
+check(new_outfit(2, 'o1', [j1]) is not None, 'another user can reuse the uuid')
+
+o2 = new_outfit(1, 'o2', [i3], fav=1)
+o_empty = new_outfit(1, 'o-empty', [])
+o_del = new_outfit(1, 'o-del', [i1], status='pending_delete')
+o_other = new_outfit(2, 'o-other', [j1])
+check(ids('O_SELECT_VISIBLE', (1,)) == [o2, o1], 'visible outfits: newest first; no empty, no pending_delete, no other user')
+check(ids('O_SELECT_VISIBLE_FAVORITES', (1,)) == [o2], 'favorites only')
+check(db.execute(sql['O_SELECT_VISIBLE_ONE'], (o1, 1)).fetchone() is not None
+      and db.execute(sql['O_SELECT_VISIBLE_ONE'], (o_del, 1)).fetchone() is None
+      and db.execute(sql['O_SELECT_VISIBLE_ONE'], (o_empty, 1)).fetchone() is None
+      and db.execute(sql['O_SELECT_VISIBLE_ONE'], (o1, 2)).fetchone() is None, 'SELECT_VISIBLE_ONE: hides deleted / empty / other user')
+db.execute(sql['MARK_DELETED'], (i1, 1))
+check(ids('O_SELECT_VISIBLE', (1,)) == [o2, o1], 'deleting ONE of two clothes: the outfit stays visible')
+db.execute(sql['MARK_DELETED'], (i2, 1))
+check(ids('O_SELECT_VISIBLE', (1,)) == [o2], 'deleting the LAST visible item hides the outfit at once')
+links = db.execute(sql['O_SELECT_LINKS'], (1,)).fetchall()
+check(links == [(o2, i3)], 'SELECT_LINKS lists only the clothes that are not being deleted: ' + str(links))
+check(len(db.execute(sql['O_SELECT_ALL_ROWS'], (1,)).fetchall()) == 4, 'SELECT_ALL_ROWS (sync) still returns every outfit row of the user')
+check(db.execute(sql['O_COUNT_PENDING'], (1,)).fetchone()[0] == 4, 'COUNT_PENDING counts non-synced outfits (4)')
+db.execute("UPDATE clothing_items SET sync_status='synced' WHERE local_id IN (?,?)", (i1, i2))
+
+f1 = new_outfit(1, 'f1', [i1], status='synced', remote=500)
+db.execute(sql['O_UPDATE_FAVORITE'], (1, f1, 1))
+check(orow(f1) == (500, 'pending_update', 2, 1), 'favorite on a synced outfit -> pending_update, version 2')
+f2 = new_outfit(1, 'f2', [i1])
+db.execute(sql['O_UPDATE_FAVORITE'], (1, f2, 1))
+check(orow(f2) == (None, 'pending_create', 2, 1), 'favorite on a never-synced outfit stays pending_create')
+db.execute(sql['O_UPDATE_FAVORITE'], (0, f1, 2))
+check(orow(f1)[3] == 1, "another user cannot change someone else's favorite")
+f3 = new_outfit(1, 'f3', [i1], status='pending_delete', remote=501)
+db.execute(sql['O_UPDATE_FAVORITE'], (1, f3, 1))
+check(orow(f3)[3] == 0, 'a deleted outfit cannot be changed')
+
+g1 = new_outfit(1, 'g1', [i1], status='synced', remote=510)
+db.execute(sql['O_MARK_DELETED'], (g1, 1))
+check(orow(g1) == (510, 'pending_delete', 2, 0), 'delete -> pending_delete, version 2')
+db.execute(sql['O_MARK_DELETED'], (g1, 1))
+check(orow(g1)[2] == 2, 'deleting twice does not bump the version')
+g2 = new_outfit(1, 'g2', [i1], status='synced', remote=511)
+db.execute(sql['O_MARK_DELETED'], (g2, 2))
+check(orow(g2)[1] == 'synced', "another user cannot delete someone else's outfit")
+
+c1 = new_outfit(1, 'c1', [i1])
+db.execute(sql['O_MARK_CREATED'], (601, 1, c1))
+check(orow(c1)[:3] == (601, 'synced', 1), 'create pushed, nothing changed meanwhile -> synced')
+c2 = new_outfit(1, 'c2', [i1])
+db.execute(sql['O_UPDATE_FAVORITE'], (1, c2, 1))
+db.execute(sql['O_MARK_CREATED'], (602, 1, c2))
+check(orow(c2)[:3] == (602, 'pending_update', 2), 'favorite toggled during the create -> pending_update (not lost)')
+c3 = new_outfit(1, 'c3', [i1])
+db.execute(sql['O_MARK_DELETED'], (c3, 1))
+db.execute(sql['O_MARK_CREATED'], (603, 1, c3))
+check(orow(c3)[:2] == (603, 'pending_delete'), 'deleted during the create -> stays pending_delete (now with its server id)')
+u1 = new_outfit(1, 'u1', [i1], status='pending_update', remote=610, version=3)
+db.execute(sql['O_MARK_UPDATED'], (u1, 3))
+check(orow(u1)[1] == 'synced', 'favorite pushed -> synced')
+u2 = new_outfit(1, 'u2', [i1], status='pending_update', remote=611, version=4)
+db.execute(sql['O_MARK_UPDATED'], (u2, 3))
+check(orow(u2)[1] == 'pending_update', 'toggled again during the push -> still pending')
+l1 = new_outfit(1, 'l1', [i1])
+db.execute(sql['O_LINK_REMOTE'], (620, l1))
+check(orow(l1)[:2] == (620, 'pending_update'), 'found on the server by uuid -> remote id stored, ours pushed next')
+w1 = new_outfit(1, 'w1', [i1], status='synced', remote=630, version=1, name='Old name')
+db.execute("UPDATE outfits SET name=?, is_favorite=? WHERE " + sql['O_OVERWRITE_WHERE'], ('Server name', 1, w1, 1))
+check(db.execute("SELECT name, is_favorite FROM outfits WHERE local_id=?", (w1,)).fetchone() == ('Server name', 1), 'synced outfit takes the server values')
+w2 = new_outfit(1, 'w2', [i1], status='pending_update', remote=631, version=2, name='My value')
+db.execute("UPDATE outfits SET name=? WHERE " + sql['O_OVERWRITE_WHERE'], ('Server name', w2, 2))
+check(db.execute("SELECT name FROM outfits WHERE local_id=?", (w2,)).fetchone()[0] == 'My value', 'a pending outfit is NOT overwritten')
+
+d1 = new_outfit(1, 'd1', [i1, i2, i3])
+db.execute(sql['O_DELETE_LINKS_OF_ITEM'], (i1,))
+check(db.execute("SELECT COUNT(*) FROM outfit_items WHERE outfit_local_id=?", (d1,)).fetchone()[0] == 2, 'removing an item removes it from its outfits (links)')
+db.execute(sql['O_DELETE_LINKS_OF_OUTFIT'], (d1,)); db.execute(sql['O_DELETE_ROW'], (d1,))
+check(db.execute("SELECT COUNT(*) FROM outfits WHERE local_id=?", (d1,)).fetchone()[0] == 0
+      and db.execute("SELECT COUNT(*) FROM outfit_items WHERE outfit_local_id=?", (d1,)).fetchone()[0] == 0, 'outfit and its links removed')
+
+# =====================================================================================
+#                                  WEEKLY PLAN
+# =====================================================================================
+print("\n-- week_plan --")
+db.execute("DELETE FROM week_plan")
+pa = new_outfit(1, 'pa', [i3], status='synced', remote=700)
+pb = new_outfit(1, 'pb', [i3], status='synced', remote=701)
+po = new_outfit(2, 'po', [j1], status='synced', remote=702)
+
+def prow(user, day):
+    return db.execute("SELECT outfit_local_id, sync_status, version FROM week_plan WHERE user_id=? AND day_of_week=?", (user, day)).fetchone()
+def set_day(user, day, outfit):
+    db.execute(sql['P_SET_DAY'], (user, day, outfit, user, day))
+
+set_day(1, 1, pa)
+check(prow(1, 1) == (pa, 'pending_set', 1), 'plan a new day: pending_set, version 1')
+set_day(1, 1, pb)
+check(prow(1, 1) == (pb, 'pending_set', 2), 'plan the same day again: outfit REPLACED, version 2 (one outfit per day)')
+check(db.execute("SELECT COUNT(*) FROM week_plan WHERE user_id=1").fetchone()[0] == 1, 'still one row for that day')
+db.execute(sql['P_MARK_SYNCED'], (1, 1, 2))
+check(prow(1, 1)[1] == 'synced', 'push acknowledged -> synced')
+db.execute(sql['P_REMOVE_DAY'], (1, 1))
+check(prow(1, 1) == (pb, 'pending_remove', 3), 'clear a day: pending_remove, version 3')
+db.execute(sql['P_REMOVE_DAY'], (1, 1))
+check(prow(1, 1)[2] == 3, 'clearing twice does not bump the version')
+set_day(1, 1, pa)
+check(prow(1, 1) == (pa, 'pending_set', 4), 'planning a cleared day again: pending_set, version 4 (never reused)')
+db.execute(sql['P_MARK_SYNCED'], (1, 1, 3))
+check(prow(1, 1)[1] == 'pending_set', 'edited while the push was running -> stays pending_set')
+db.execute(sql['P_REMOVE_DAY'], (2, 1))
+check(prow(1, 1)[1] == 'pending_set', "another user's REMOVE does not touch my day")
+db.execute(sql['P_DELETE_IF_UNCHANGED'], (1, 1, 3))
+check(prow(1, 1) is not None, 'DELETE_IF_UNCHANGED keeps a day that changed meanwhile')
+db.execute(sql['P_DELETE_IF_UNCHANGED'], (1, 1, 4))
+check(prow(1, 1) is None, 'DELETE_IF_UNCHANGED removes an unchanged day')
+db.execute(sql['P_INSERT_FROM_REMOTE'], (1, 2, pa))
+check(prow(1, 2) == (pa, 'synced', 1), 'day downloaded from the server: synced')
+db.execute(sql['P_OVERWRITE_FROM_REMOTE'], (pb, 1, 2, 1))
+check(prow(1, 2) == (pb, 'synced', 1), 'synced day takes the server outfit')
+set_day(1, 3, pa)
+db.execute(sql['P_OVERWRITE_FROM_REMOTE'], (pb, 1, 3, 1))
+check(prow(1, 3)[0] == pa, 'a pending day is NOT overwritten by the server')
+db.execute(sql['P_DELETE_ROW'], (1, 3))
+check(prow(1, 3) is None, 'DELETE_ROW')
+
+db.execute("DELETE FROM week_plan")
+set_day(1, 1, pa); set_day(1, 2, pb); set_day(2, 1, po)
+check(ids('P_SELECT_VISIBLE_DAY', (1, 1)) == [pa] and ids('P_SELECT_VISIBLE_DAY', (1, 3)) == [], 'visible day lookup: found / not planned')
+check(ids('P_SELECT_VISIBLE_DAY', (2, 1)) == [po], 'plans are per user')
+check(db.execute(sql['P_COUNT_VISIBLE'], (1,)).fetchone()[0] == 2, 'COUNT_VISIBLE = 2 planned days')
+db.execute(sql['P_REMOVE_DAY'], (1, 2))
+check(ids('P_SELECT_VISIBLE_DAY', (1, 2)) == [] and db.execute(sql['P_COUNT_VISIBLE'], (1,)).fetchone()[0] == 1, 'a day being cleared is hidden at once')
+db.execute(sql['O_MARK_DELETED'], (pa, 1))
+check(ids('P_SELECT_VISIBLE_DAY', (1, 1)) == [] and db.execute(sql['P_COUNT_VISIBLE'], (1,)).fetchone()[0] == 0, 'a day whose outfit is being deleted is hidden at once')
+db.execute("UPDATE outfits SET sync_status='synced' WHERE local_id=?", (pa,))
+check(ids('P_SELECT_VISIBLE_DAY', (1, 1)) == [pa], '... and visible again when the outfit is restored')
+db.execute(sql['MARK_DELETED'], (i3, 1))
+check(ids('P_SELECT_VISIBLE_DAY', (1, 1)) == [], 'a day whose outfit lost all its clothes is hidden at once')
+db.execute(sql['P_DELETE_ROWS_OF_OUTFIT'], (pa,))
+check(prow(1, 1) is None and prow(1, 2) is not None, "DELETE_ROWS_OF_OUTFIT removes only that outfit's days")
+check(db.execute(sql['P_COUNT_PENDING'], (1,)).fetchone()[0] >= 1 and len(db.execute(sql['P_SELECT_ALL_ROWS'], (1,)).fetchall()) == 1, 'COUNT_PENDING / SELECT_ALL_ROWS work')
+
 print('\n%s' % ('ALL %d SQL CHECKS PASSED' % passed if not failed else '%d FAILED, %d passed' % (failed, passed)))
 raise SystemExit(1 if failed else 0)

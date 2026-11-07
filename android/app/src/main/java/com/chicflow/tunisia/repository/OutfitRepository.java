@@ -1,71 +1,80 @@
 package com.chicflow.tunisia.repository;
 
+import android.content.Context;
+
+import com.chicflow.tunisia.db.DatabaseHelper;
+import com.chicflow.tunisia.db.OutfitDao;
 import com.chicflow.tunisia.models.ClothingItem;
 import com.chicflow.tunisia.models.Outfit;
+import com.chicflow.tunisia.sync.SyncManager;
+import com.chicflow.tunisia.utils.SessionManager;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
+import java.util.UUID;
 
 /**
- * Saved outfits. Same idea as WardrobeRepository: in memory for now,
- * SQLite + PHP API later (the screens will not change).
+ * THE ONLY place where the screens read or write outfits.
+ * Saved in SQLite first (so it works offline), then synchronised in the background.
+ * Every call only sees the outfits of the logged-in user.
  */
 public class OutfitRepository {
 
     private static OutfitRepository instance;
 
-    private final List<Outfit> outfits = new ArrayList<>();
-    private int nextId = 1;
+    private final OutfitDao dao;
+    private final SessionManager session;
+
+    public static synchronized void init(Context context) {
+        if (instance == null) {
+            instance = new OutfitRepository(context.getApplicationContext());
+        }
+    }
 
     public static synchronized OutfitRepository getInstance() {
         if (instance == null) {
-            instance = new OutfitRepository();
+            throw new IllegalStateException("OutfitRepository.init() was not called (see ChicFlowApp)");
         }
         return instance;
     }
 
-    private OutfitRepository() { }
+    private OutfitRepository(Context context) {
+        this.dao = new OutfitDao(DatabaseHelper.getInstance(context));
+        this.session = new SessionManager(context);
+    }
 
-    /** Saved outfits, newest first. Outfits whose clothes were all deleted are removed. */
+    private int userId() {
+        return session.getUserId();
+    }
+
+    /** Saved outfits, newest first. An outfit whose clothes were all deleted is not listed. */
     public List<Outfit> getAll(boolean favoritesOnly) {
-        Iterator<Outfit> it = outfits.iterator();
-        while (it.hasNext()) {
-            if (itemsOf(it.next()).isEmpty()) it.remove();
-        }
-
-        List<Outfit> result = new ArrayList<>();
-        for (int i = outfits.size() - 1; i >= 0; i--) {
-            Outfit o = outfits.get(i);
-            if (!favoritesOnly || o.isFavorite()) result.add(o);
-        }
-        return result;
+        return dao.getVisible(userId(), favoritesOnly);
     }
 
     public Outfit getById(int id) {
-        for (Outfit o : outfits) {
-            if (o.getId() == id) return o;
-        }
-        return null;
+        return dao.getById(userId(), id);
     }
 
+    /** Saves a new outfit (its itemIds are LOCAL clothing item ids), then syncs. Sets the outfit's id. */
     public Outfit add(Outfit outfit) {
-        outfit.setId(nextId++);
-        outfits.add(outfit);
+        outfit.setClientUuid(UUID.randomUUID().toString());
+        outfit.setId(dao.insert(userId(), outfit));
+        SyncManager.getInstance().requestSync();
         return outfit;
     }
 
     public void setFavorite(int id, boolean favorite) {
-        Outfit o = getById(id);
-        if (o != null) o.setFavorite(favorite);
+        dao.setFavorite(userId(), id, favorite);
+        SyncManager.getInstance().requestSync();
     }
 
     public void delete(int id) {
-        Outfit o = getById(id);
-        if (o != null) outfits.remove(o);
+        dao.markDeleted(userId(), id);
+        SyncManager.getInstance().requestSync();
     }
 
-    /** The clothing items of an outfit (items deleted from the wardrobe are skipped). */
+    /** The clothing items of an outfit. */
     public List<ClothingItem> itemsOf(Outfit outfit) {
         WardrobeRepository wardrobe = WardrobeRepository.getInstance();
         List<ClothingItem> result = new ArrayList<>();
