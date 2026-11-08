@@ -13,4 +13,7 @@ public final class SyncStatus {
     // Weekly plan rows: a day is either "set" to an outfit or "removed"
     public static final String PLAN_PENDING_SET = "pending_set";
     public static final String PLAN_PENDING_REMOVE = "pending_remove";
+
+    // Monthly budgets: a month is either synced, or its amount was set on the phone and must be sent
+    public static final String BUDGET_PENDING_SET = "pending_set";
 }

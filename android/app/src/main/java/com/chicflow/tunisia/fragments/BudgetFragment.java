@@ -19,6 +19,7 @@ import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.adapters.PurchaseAdapter;
 import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.repository.BudgetRepository;
+import com.chicflow.tunisia.sync.SyncManager;
 import com.chicflow.tunisia.utils.BudgetMath;
 import com.chicflow.tunisia.utils.Format;
 import com.google.android.material.button.MaterialButton;
@@ -40,7 +41,7 @@ import java.util.TimeZone;
  * Fashion Budget tab: month switcher, monthly budget, ProgressBar of the percentage used,
  * and the list of purchases. Spent / remaining / percentage are CALCULATED, never typed in.
  */
-public class BudgetFragment extends Fragment {
+public class BudgetFragment extends Fragment implements SyncManager.Listener {
 
     private interface DateCallback {
         void onDate(String date);
@@ -89,6 +90,25 @@ public class BudgetFragment extends Fragment {
         render();
     }
 
+    @Override
+    public void onStart() {
+        super.onStart();
+        SyncManager.getInstance().addListener(this);
+        if (getView() != null) render();                 // the data may have changed while this tab was hidden
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        SyncManager.getInstance().removeListener(this);
+    }
+
+    /** A sync finished: budgets or purchases may have arrived from the server. */
+    @Override
+    public void onSyncChanged() {
+        if (isAdded() && getView() != null) render();
+    }
+
     private String monthKey() {
         return new SimpleDateFormat("yyyy-MM", Locale.US).format(cal.getTime());
     }
@@ -129,7 +149,7 @@ public class BudgetFragment extends Fragment {
             tvRemaining.setText(Format.tnd(Math.abs(remaining)));
 
             int color = ContextCompat.getColor(requireContext(),
-                    over ? R.color.cf_error : R.color.cf_violet);
+                    over ? R.color.cf_error : R.color.cf_burgundy);
             progress.setIndicatorColor(color);
             tvRemaining.setTextColor(ContextCompat.getColor(requireContext(),
                     over ? R.color.cf_error : R.color.cf_brown));

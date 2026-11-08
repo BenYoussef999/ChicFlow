@@ -10,7 +10,7 @@ to the data on the server (MySQL). Nothing the user did offline may be lost.
 ## Where the data lives
 | Layer | Role |
 |---|---|
-| SQLite (`clothing_items` on the phone) | what the screens read and write. Always available. |
+| SQLite (`clothing_items`, `outfits`, `week_plan`, `budgets`, `purchases` on the phone) | what the screens read and write. Always available. |
 | MySQL (server, through the PHP API) | the shared truth, reachable from every device |
 | `WardrobeRepository` | the only door for the screens. Saves locally first, then asks for a sync. |
 | `SyncManager` | runs the sync on a background thread; triggers; status for the UI |
@@ -51,6 +51,29 @@ records differently, so every reference has to be translated, and in the right o
 * A plan day is either `synced`, `pending_set` (the user picked an outfit) or `pending_remove` (the user cleared the day).
 * Setting a day again replaces its outfit (one outfit per day, like the UNIQUE key on the server).
 
+## Budgets and purchases (increment 3)
+These need **no id translation**: a budget is identified by its month (`2026-10`), and a purchase is only
+linked to the user, so the sync order is simply clothes, outfits, plan, **budgets, purchases**.
+
+* **Budget** (`budgets` table, one row per user and month): `synced` or `pending_set`, plus `version`.
+  Setting a month again replaces the amount (and raises `version`). Push = `budget/set.php`; pull = the new
+  `budget/list.php`. A pending amount is never overwritten by the server's; the last one to sync wins.
+* **Purchase** (`purchases` table): `synced`, `pending_create` or `pending_delete`. A purchase is never edited,
+  so there is no `pending_update`. Create is safe to repeat thanks to `client_uuid`. A deleted purchase is hidden
+  at once (it leaves the list *and* the total) until the server has been told.
+* **The totals are never stored.** Spent, remaining and percentage are calculated from the purchases, on the
+  phone (so they also work offline) and on the server (`budget/get.php`). Both round to cents and use
+  `BudgetMath.percent()` / PHP `round()` with half-up rounding, so they always show the same number
+  (a test found that plain decimals gave 14% on the phone and 15% on the server for 58 of 400; the phone now
+  calculates with whole cents).
+
+## Local Style catalog (increment 4)
+The brand catalog is shared by every user and changed only by administrators, so it is the simplest phase:
+**pull only**. The phone's `brands` table is a copy of `brands/list.php`: new brands are added, edited ones are
+replaced (same server id), and brands the server no longer has are removed. There is no `sync_status` because
+nothing waits to be pushed. An administrator's add or remove goes **directly to the server** (it needs a
+connection) and the local copy is updated when the server accepts it. The catalog starts empty on purpose.
+
 ## When it runs
 After every local change · when the main screen opens (login) · when the network comes back ·
 when the user taps the status line on Home. Simultaneous requests are merged into one run.
@@ -71,7 +94,9 @@ when the user taps the status line on Home. Simultaneous requests are merged int
 * Photos are not synchronised yet (bonus feature).
 
 ## How it is tested
-`tests/sync/` : 101 checks run the exact SQL in SQLite; 126 checks run the real engine against the real
+`tests/sync/` : 155 checks run the exact SQL in SQLite; 198 checks run the real engine against the real
 PHP API and MySQL (offline, lost responses, edits during a sync, refused changes, two devices with different
-local ids, clothes deleted from outfits, plan conflicts, expired login, privacy between users).
-Deliberately breaking the engine makes these tests fail (checked with 14 deliberate breaks).
+local ids, clothes deleted from outfits, plan conflicts, expired login, privacy between users, budget totals
+equal to the server's summary, a purchase deleted before its server id was known).
+Deliberately breaking the engine makes these tests fail (checked with 14 deliberate breaks for increments 1-2
+and 14 more for the budget and purchases code: 13 are caught, the 14th changes nothing visible because the pull repeats that cleanup).

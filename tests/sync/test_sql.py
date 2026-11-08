@@ -343,5 +343,171 @@ db.execute(sql['P_DELETE_ROWS_OF_OUTFIT'], (pa,))
 check(prow(1, 1) is None and prow(1, 2) is not None, "DELETE_ROWS_OF_OUTFIT removes only that outfit's days")
 check(db.execute(sql['P_COUNT_PENDING'], (1,)).fetchone()[0] >= 1 and len(db.execute(sql['P_SELECT_ALL_ROWS'], (1,)).fetchall()) == 1, 'COUNT_PENDING / SELECT_ALL_ROWS work')
 
+# =====================================================================================
+#                                  MONTHLY BUDGETS
+# =====================================================================================
+print("\n-- budgets --")
+db.execute(sql['B_CREATE_TABLE']); db.execute(sql['B_CREATE_TABLE'])
+check(True, 'budgets schema created, and re-running it is harmless (IF NOT EXISTS)')
+
+def brow(user, month):
+    return db.execute("SELECT amount, sync_status, version FROM budgets WHERE user_id=? AND month=?", (user, month)).fetchone()
+def set_budget(user, month, amount):
+    db.execute(sql['B_SET_AMOUNT'], (user, month, amount, user, month))
+
+check(db.execute(sql['B_SELECT_AMOUNT'], (1, '2026-10')).fetchone() is None, 'no budget set: nothing found (the screen shows "not set")')
+set_budget(1, '2026-10', 300)
+check(brow(1, '2026-10') == (300, 'pending_set', 1), 'set a new month: pending_set, version 1')
+set_budget(1, '2026-10', 450.5)
+check(brow(1, '2026-10') == (450.5, 'pending_set', 2), 'set the same month again: amount REPLACED, version 2')
+check(db.execute("SELECT COUNT(*) FROM budgets WHERE user_id=1").fetchone()[0] == 1, 'still one row for that month')
+check(db.execute(sql['B_SELECT_AMOUNT'], (1, '2026-10')).fetchone()[0] == 450.5, 'SELECT_AMOUNT returns the amount')
+check(db.execute(sql['B_SELECT_AMOUNT'], (2, '2026-10')).fetchone() is None, "budgets are per user (user 2 sees none)")
+set_budget(2, '2026-10', 99)
+check(brow(1, '2026-10')[0] == 450.5 and brow(2, '2026-10')[0] == 99, "another user's budget does not touch mine")
+
+db.execute(sql['B_MARK_SYNCED'], (1, '2026-10', 2))
+check(brow(1, '2026-10')[1] == 'synced', 'push acknowledged -> synced')
+set_budget(1, '2026-10', 500)
+check(brow(1, '2026-10') == (500, 'pending_set', 3), 'editing a synced month: pending_set again, version 3')
+db.execute(sql['B_MARK_SYNCED'], (1, '2026-10', 2))
+check(brow(1, '2026-10')[1] == 'pending_set', 'changed WHILE the push was running -> stays pending_set')
+db.execute(sql['B_MARK_SYNCED'], (1, '2026-10', 3))
+check(brow(1, '2026-10')[1] == 'synced', 'acknowledged with the right version -> synced')
+
+db.execute(sql['B_INSERT_FROM_REMOTE'], (1, '2026-11', 120))
+check(brow(1, '2026-11') == (120, 'synced', 1), 'month downloaded from the server: synced')
+db.execute(sql['B_OVERWRITE_FROM_REMOTE'], (130, 1, '2026-11', 1))
+check(brow(1, '2026-11') == (130, 'synced', 1), 'synced month takes the server amount')
+set_budget(1, '2026-11', 140)
+db.execute(sql['B_OVERWRITE_FROM_REMOTE'], (999, 1, '2026-11', 2))
+check(brow(1, '2026-11')[0] == 140, 'a pending month is NOT overwritten by the server')
+db.execute(sql['B_DELETE_SYNCED_ROW'], (1, '2026-11'))
+check(brow(1, '2026-11') is not None, 'DELETE_SYNCED_ROW never removes a pending month')
+db.execute(sql['B_DELETE_SYNCED_ROW'], (1, '2026-10'))
+check(brow(1, '2026-10') is None, 'DELETE_SYNCED_ROW removes a synced month')
+check(db.execute(sql['B_COUNT_PENDING'], (1,)).fetchone()[0] == 1 and len(db.execute(sql['B_SELECT_ALL_ROWS'], (1,)).fetchall()) == 1,
+      'COUNT_PENDING / SELECT_ALL_ROWS work')
+try:
+    db.execute("INSERT INTO budgets (user_id, month, amount) VALUES (1, '2026-11', 1)"); dup = False
+except sqlite3.IntegrityError:
+    dup = True
+check(dup, 'one budget per user and month (primary key)')
+
+# =====================================================================================
+#                                     PURCHASES
+# =====================================================================================
+print("\n-- purchases --")
+db.execute(sql['U_CREATE_TABLE']); db.execute(sql['U_CREATE_INDEX_UUID']); db.execute(sql['U_CREATE_INDEX_REMOTE'])
+db.execute(sql['U_CREATE_TABLE']); db.execute(sql['U_CREATE_INDEX_UUID']); db.execute(sql['U_CREATE_INDEX_REMOTE'])
+check(True, 'purchases schema created, and re-running it is harmless (IF NOT EXISTS)')
+
+def add_purchase(user, uuid, desc='Thing', amount=10.0, date='2026-10-05', status='pending_create', remote=None):
+    cur = db.execute("INSERT INTO purchases (user_id, remote_id, client_uuid, description, amount, purchase_date, sync_status) VALUES (?,?,?,?,?,?,?)",
+                     (user, remote, uuid, desc, amount, date, status))
+    return cur.lastrowid
+def prc(local_id):
+    return db.execute("SELECT remote_id, sync_status, description, amount, purchase_date FROM purchases WHERE local_id=?", (local_id,)).fetchone()
+def month_ids(user, month):
+    return [r[0] for r in db.execute(sql['U_SELECT_MONTH'], (user, month)).fetchall()]
+def total(user, month):
+    return db.execute(sql['U_TOTAL_MONTH'], (user, month)).fetchone()[0]
+
+p1 = add_purchase(1, 'pu-1', 'Grey Hoodie', 60, '2026-10-03')
+p2 = add_purchase(1, 'pu-2', 'Knit Sweater', 80, '2026-10-08')
+p3 = add_purchase(1, 'pu-3', 'Leather Belt', 40, '2026-10-12')
+p4 = add_purchase(1, 'pu-4', 'Last month shoes', 50, '2026-09-30')
+p5 = add_purchase(1, 'pu-5', 'Same day later', 5, '2026-10-12')
+q1 = add_purchase(2, 'pu-1', "Other user's coat", 999, '2026-10-02')
+
+try:
+    add_purchase(1, 'pu-1'); dup = False
+except sqlite3.IntegrityError:
+    dup = True
+check(dup, 'same user + same client_uuid is refused (unique index)')
+check(q1 is not None, 'another user may use the same client_uuid')
+check(prc(p1)[0] is None and prc(p1)[1] == 'pending_create', 'a new purchase has no remote id and is pending_create')
+
+check(month_ids(1, '2026-10') == [p5, p3, p2, p1], 'October list: newest date first, same day -> newest added first')
+check(month_ids(1, '2026-09') == [p4], 'a purchase belongs to ITS month (2026-09)')
+check(month_ids(1, '2026-11') == [], 'a month without purchases is empty')
+check(month_ids(2, '2026-10') == [q1], 'purchases are per user')
+check(total(1, '2026-10') == 185, 'total spent in October = 60+80+40+5 = 185')
+check(total(1, '2026-09') == 50 and total(1, '2026-11') == 0, 'total of another month / of an empty month (0)')
+check(total(2, '2026-10') == 999, "the other user's total is separate")
+
+p6 = add_purchase(1, 'pu-6', 'Cents', 0.1, '2026-12-01'); p7 = add_purchase(1, 'pu-7', 'Cents 2', 0.2, '2026-12-02')
+check(total(1, '2026-12') == 0.3, 'totals are rounded to cents (0.1 + 0.2 = 0.3, not 0.30000000000000004)')
+check(total(1, '2026-12') == round(0.1 + 0.2, 2), '...which is what the server computes')
+
+db.execute(sql['U_MARK_DELETED'], (p3, 1))
+check(prc(p3)[1] == 'pending_delete', 'delete: pending_delete')
+check(month_ids(1, '2026-10') == [p5, p2, p1] and total(1, '2026-10') == 145, 'a purchase being deleted disappears from the list AND the total at once')
+db.execute(sql['U_MARK_DELETED'], (p1, 2))
+check(prc(p1)[1] == 'pending_create', "another user's delete does not touch my purchase")
+
+# MARK_CREATED
+c1 = add_purchase(1, 'pu-c1')
+db.execute(sql['U_MARK_CREATED'], (301, c1))
+check(prc(c1)[:2] == (301, 'synced'), 'create pushed -> synced, remote id stored')
+c2 = add_purchase(1, 'pu-c2')
+db.execute(sql['U_MARK_DELETED'], (c2, 1))
+db.execute(sql['U_MARK_CREATED'], (302, c2))
+check(prc(c2)[:2] == (302, 'pending_delete'), 'deleted WHILE the create was in flight -> stays pending_delete, now with its remote id')
+c3 = add_purchase(1, 'pu-c3')
+db.execute(sql['U_LINK_REMOTE'], (303, c3))
+check(prc(c3)[:2] == (303, 'synced'), 'LINK_REMOTE (server already had it) -> synced')
+
+# overwrite
+o1 = add_purchase(1, 'pu-o1', 'Old name', 10, '2026-10-01', status='synced', remote=401)
+db.execute(sql['U_OVERWRITE_FROM_REMOTE'], (401, 'New name', 12.5, '2026-10-02', o1))
+check(prc(o1) == (401, 'synced', 'New name', 12.5, '2026-10-02'), 'synced row takes the server version')
+o2 = add_purchase(1, 'pu-o2', 'Mine', 10, '2026-10-01', status='pending_delete', remote=402)
+db.execute(sql['U_OVERWRITE_FROM_REMOTE'], (402, 'Server', 1, '2026-10-02', o2))
+check(prc(o2)[2] == 'Mine', 'a row waiting to be deleted is NOT overwritten')
+
+pend_before = db.execute(sql['U_COUNT_PENDING'], (1,)).fetchone()[0]
+check(pend_before >= 5, 'COUNT_PENDING counts every row that is not synced')
+check(len(db.execute(sql['U_SELECT_ALL_ROWS'], (1,)).fetchall()) == db.execute("SELECT COUNT(*) FROM purchases WHERE user_id=1").fetchone()[0],
+      'SELECT_ALL_ROWS returns everything, including rows being deleted')
+db.execute(sql['U_DELETE_ROW'], (o2,))
+check(prc(o2) is None, 'DELETE_ROW removes the row')
+
+# hostile text is only data
+evil = add_purchase(1, 'pu-evil', "x'); DROP TABLE purchases;--", 1, '2026-10-20')
+check(db.execute("SELECT COUNT(*) FROM purchases").fetchone()[0] > 0 and prc(evil)[2] == "x'); DROP TABLE purchases;--", 'SQL-injection text is stored as plain text')
+check(month_ids(1, "2026-10' OR '1'='1") == [], 'a hostile month text finds nothing (it is bound as a value)')
+
+# =====================================================================================
+#                              LOCAL STYLE CATALOG (brands)
+# =====================================================================================
+print("\n-- brands --")
+db.execute(sql['R_CREATE_TABLE']); db.execute(sql['R_CREATE_TABLE'])
+check(True, 'brands schema created, and re-running it is harmless (IF NOT EXISTS)')
+
+def brands():
+    return db.execute(sql['R_SELECT_ALL']).fetchall()
+
+check(brands() == [], 'a new phone has an EMPTY catalog (no invented brands)')
+db.execute(sql['R_UPSERT'], (7, 'zeta test', 'clothing', '', ''))
+db.execute(sql['R_UPSERT'], (3, 'alpha Test', 'shoes', '50-100 TND', 'https://alpha.example'))
+db.execute(sql['R_UPSERT'], (9, 'Charlie Test', 'clothing', '', ''))
+db.execute(sql['R_UPSERT'], (4, 'bravo test', 'clothing', '', ''))
+check([b[1] for b in brands()] == ['alpha Test', 'bravo test', 'Charlie Test', 'zeta test'], 'sorted A to Z, upper/lower case ignored (a, b, C, z)')
+check(brands()[0] == (3, 'alpha Test', 'shoes', '50-100 TND', 'https://alpha.example'), 'a brand is stored with all its fields, the SERVER id is the primary key')
+db.execute(sql['R_UPSERT'], (3, 'Alpha Test 2', 'clothing', '', ''))
+check(len(brands()) == 4 and brands()[0][1] == 'Alpha Test 2' and brands()[0][3] == '' and brands()[0][4] == '', 'the same id again REPLACES the brand (an administrator edited it)')
+db.execute(sql['R_DELETE_ROW'], (9,))
+check([b[0] for b in brands()] == [3, 4, 7], 'DELETE_ROW removes only that brand')
+db.execute(sql['R_DELETE_ROW'], (12345,))
+check(len(brands()) == 3, 'deleting an unknown id is harmless')
+db.execute(sql['R_UPSERT'], (20, "x'); DROP TABLE brands;--", 'clothing', '', ''))
+check(len(brands()) == 4 and "x'); DROP TABLE brands;--" in [b[1] for b in brands()], 'SQL-injection text is stored as plain text')
+try:
+    db.execute(sql['R_UPSERT'], (21, None, 'clothing', '', '')); notnull = False
+except sqlite3.IntegrityError:
+    notnull = True
+check(notnull, 'a brand without a name is refused (NOT NULL)')
+
 print('\n%s' % ('ALL %d SQL CHECKS PASSED' % passed if not failed else '%d FAILED, %d passed' % (failed, passed)))
 raise SystemExit(1 if failed else 0)

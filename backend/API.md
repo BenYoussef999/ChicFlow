@@ -73,6 +73,7 @@ is set. `spent`, `remaining` and `percent` are **calculated by the server** from
 |---|---|---|---|
 | `budget/get.php` | GET | `month?` (default: current month) | summary |
 | `budget/set.php` | POST | `month, amount` (> 0) | summary (creates or replaces) |
+| `budget/list.php` | GET | none | `budgets[]` = `{month, amount}` of every month that has a budget |
 | `budget/purchases_list.php` | GET | `month?` (default: all) | `purchases[]` (newest first) |
 | `budget/purchase_add.php` | POST | `description, amount (> 0), purchase_date, client_uuid?` | 201 `purchase, budget` |
 | `budget/purchase_delete.php` | POST | `id` | `deleted, budget` |
@@ -114,5 +115,5 @@ Roles cannot be set through the API. After registering, run in phpMyAdmin (SQL t
 ```
 php tests/api_test.php http://localhost/chicflow/api
 ```
-Registers two temporary users, runs ~145 checks (validation, privacy between users, the budget example,
+Registers two temporary users, runs ~170 checks (validation, privacy between users, the budget example,
 safe retries...) and prints `ALL ... CHECKS PASSED`. Works against a deployed server too.

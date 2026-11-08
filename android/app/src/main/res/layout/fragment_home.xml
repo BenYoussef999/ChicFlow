@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:fontFamily="serif"
-            android:textColor="@color/cf_violet"
+            android:textColor="@color/cf_burgundy"
             android:textSize="28sp"
             android:textStyle="bold" />
 
@@ -49,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
-            app:cardBackgroundColor="@color/cf_violet"
+            app:cardBackgroundColor="@color/cf_burgundy"
             app:cardCornerRadius="16dp"
             app:cardElevation="2dp">
 
@@ -157,7 +157,7 @@
                         android:id="@+id/tvHomeBudgetPercent"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/cf_violet"
+                        android:textColor="@color/cf_burgundy"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -177,7 +177,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:max="100"
-                    app:indicatorColor="@color/cf_violet"
+                    app:indicatorColor="@color/cf_burgundy"
                     app:trackColor="@color/cf_beige_dark"
                     app:trackCornerRadius="5dp"
                     app:trackThickness="10dp" />
@@ -214,7 +214,7 @@
                         android:layout_height="32dp"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_nav_wardrobe"
-                        app:tint="@color/cf_violet" />
+                        app:tint="@color/cf_burgundy" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -250,7 +250,7 @@
                         android:layout_height="32dp"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_nav_outfit"
-                        app:tint="@color/cf_violet" />
+                        app:tint="@color/cf_burgundy" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -294,7 +294,7 @@
                         android:layout_height="32dp"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_nav_budget"
-                        app:tint="@color/cf_violet" />
+                        app:tint="@color/cf_burgundy" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -330,7 +330,7 @@
                         android:layout_height="32dp"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_nav_week"
-                        app:tint="@color/cf_violet" />
+                        app:tint="@color/cf_burgundy" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -368,7 +368,7 @@
                     android:layout_height="32dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_location"
-                    app:tint="@color/cf_violet" />
+                    app:tint="@color/cf_burgundy" />
 
                 <LinearLayout
                     android:layout_width="0dp"

@@ -2,6 +2,8 @@ package com.chicflow.tunisia;
 
 import android.app.Application;
 
+import com.chicflow.tunisia.repository.BrandRepository;
+import com.chicflow.tunisia.repository.BudgetRepository;
 import com.chicflow.tunisia.repository.OutfitRepository;
 import com.chicflow.tunisia.repository.WardrobeRepository;
 import com.chicflow.tunisia.repository.WeekRepository;
@@ -16,6 +18,8 @@ public class ChicFlowApp extends Application {
         WardrobeRepository.init(this);
         OutfitRepository.init(this);
         WeekRepository.init(this);
+        BudgetRepository.init(this);
+        BrandRepository.init(this);
         SyncManager.init(this);
         SyncManager.getInstance().startNetworkMonitoring();
     }

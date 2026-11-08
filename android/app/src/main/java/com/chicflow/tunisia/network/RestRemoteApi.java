@@ -1,8 +1,11 @@
 package com.chicflow.tunisia.network;
 
+import com.chicflow.tunisia.models.Brand;
+import com.chicflow.tunisia.models.BudgetRow;
 import com.chicflow.tunisia.models.ClothingItem;
 import com.chicflow.tunisia.models.Outfit;
 import com.chicflow.tunisia.models.PlanRow;
+import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.sync.RemoteApi;
 import com.chicflow.tunisia.sync.SyncStatus;
 
@@ -115,6 +118,68 @@ public class RestRemoteApi implements RemoteApi {
             }
         }
         return rows;
+    }
+
+    // ================================================================= monthly budgets
+
+    @Override
+    public void setBudget(String month, double amount) throws ApiException {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("month", month);
+            body.put("amount", amount);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        transport.post("budget/set.php", body);
+    }
+
+    @Override
+    public List<BudgetRow> pullBudgets() throws ApiException {
+        JSONArray array = requiredArray(transport.get("budget/list.php"), "budgets");
+        List<BudgetRow> rows = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+            if (json != null) rows.add(BudgetRow.fromServer(json.optString("month"), json.optDouble("amount", 0)));
+        }
+        return rows;
+    }
+
+    // ================================================================= purchases
+
+    @Override
+    public Purchase createPurchase(Purchase purchase) throws ApiException {
+        JSONObject data = transport.post("budget/purchase_add.php", PurchaseJson.toCreateJson(purchase));
+        return PurchaseJson.fromJson(required(data, "purchase"));
+    }
+
+    @Override
+    public void deletePurchase(int remoteId) throws ApiException {
+        transport.post("budget/purchase_delete.php", body("id", remoteId));
+    }
+
+    @Override
+    public List<Purchase> pullPurchases() throws ApiException {
+        JSONArray array = requiredArray(transport.get("budget/purchases_list.php"), "purchases");
+        List<Purchase> purchases = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+            if (json != null) purchases.add(PurchaseJson.fromJson(json));
+        }
+        return purchases;
+    }
+
+    // ================================================================= Local Style catalog
+
+    @Override
+    public List<Brand> pullBrands() throws ApiException {
+        JSONArray array = requiredArray(transport.get("brands/list.php"), "brands");
+        List<Brand> brands = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+            if (json != null) brands.add(BrandJson.fromJson(json));
+        }
+        return brands;
     }
 
     // ================================================================= helpers

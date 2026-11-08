@@ -1,8 +1,12 @@
+import com.chicflow.tunisia.models.Brand;
+import com.chicflow.tunisia.models.BudgetRow;
 import com.chicflow.tunisia.models.ClothingItem;
 import com.chicflow.tunisia.models.Outfit;
 import com.chicflow.tunisia.models.PlanRow;
+import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.network.*;
 import com.chicflow.tunisia.sync.*;
+import com.chicflow.tunisia.utils.BudgetMath;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -247,6 +251,158 @@ public class E2E {
             return n;
         }
 
+        // ============================================================ monthly budgets (twin of BudgetSql / BudgetDao)
+        static class BudRec { int userId, version; String month, status; double amount; }
+        final List<BudRec> budRecs = new ArrayList<>();
+        BudRec budFind(int userId, String month) { for (BudRec b : budRecs) if (b.userId == userId && b.month.equals(month)) return b; return null; }
+
+        void setBudget(int userId, String month, double amount) {        // SET_AMOUNT (the repository rounds to cents)
+            BudRec b = budFind(userId, month);
+            if (b == null) { b = new BudRec(); b.userId = userId; b.month = month; b.version = 1; budRecs.add(b); }
+            else b.version++;
+            b.amount = Math.round(amount * 100.0) / 100.0; b.status = SyncStatus.BUDGET_PENDING_SET;
+        }
+        Double budget(int userId, String month) { BudRec b = budFind(userId, month); return b == null ? null : b.amount; }
+        int budgetPending(int userId) {
+            int n = 0;
+            for (BudRec b : budRecs) if (b.userId == userId && !SyncStatus.SYNCED.equals(b.status)) n++;
+            return n;
+        }
+        String budgetStatus(int userId, String month) { BudRec b = budFind(userId, month); return b == null ? null : b.status; }
+
+        // ============================================================ purchases (twin of PurchaseSql / PurchaseDao)
+        final List<Purchase> purRows = new ArrayList<>();
+        final Map<Integer, Integer> purUser = new HashMap<>();
+        int nextPurchaseId = 1;
+
+        static Purchase pcopy(Purchase p) {
+            Purchase c = new Purchase(p.getId(), p.getDescription(), p.getAmount(), p.getDate());
+            c.setRemoteId(p.getRemoteId()); c.setClientUuid(p.getClientUuid()); c.setSyncStatus(p.getSyncStatus());
+            return c;
+        }
+        Purchase purFind(int localId) { for (Purchase p : purRows) if (p.getId() == localId) return p; return null; }
+
+        int addPurchase(int userId, String description, double amount, String date) {   // the repository rounds to cents
+            Purchase p = new Purchase(nextPurchaseId++, description, Math.round(amount * 100.0) / 100.0, date);
+            p.setClientUuid(UUID.randomUUID().toString()); p.setSyncStatus(SyncStatus.PENDING_CREATE);
+            purRows.add(p); purUser.put(p.getId(), userId);
+            return p.getId();
+        }
+        void deletePurchase(int userId, int localId) {                    // MARK_DELETED
+            Purchase p = purFind(localId);
+            if (p == null || purUser.get(localId) != userId || SyncStatus.PENDING_DELETE.equals(p.getSyncStatus())) return;
+            p.setSyncStatus(SyncStatus.PENDING_DELETE);
+        }
+        List<Purchase> purchasesOfMonth(int userId, String month) {       // SELECT_MONTH
+            List<Purchase> out = new ArrayList<>();
+            for (Purchase p : purRows) {
+                if (purUser.get(p.getId()) == userId && p.getDate().startsWith(month) && !SyncStatus.PENDING_DELETE.equals(p.getSyncStatus())) out.add(pcopy(p));
+            }
+            Collections.sort(out, new Comparator<Purchase>() {
+                public int compare(Purchase a, Purchase b) {
+                    int byDate = b.getDate().compareTo(a.getDate());
+                    return byDate != 0 ? byDate : b.getId() - a.getId();
+                }
+            });
+            return out;
+        }
+        double totalSpent(int userId, String month) {                     // TOTAL_MONTH
+            double sum = 0;
+            for (Purchase p : purchasesOfMonth(userId, month)) sum += p.getAmount();
+            return Math.round(sum * 100.0) / 100.0;
+        }
+        List<Purchase> allPurchases(int userId) {
+            List<Purchase> out = new ArrayList<>();
+            for (Purchase p : purRows) if (purUser.get(p.getId()) == userId && !SyncStatus.PENDING_DELETE.equals(p.getSyncStatus())) out.add(pcopy(p));
+            return out;
+        }
+        Purchase purchaseRaw(int localId) { Purchase p = purFind(localId); return p == null ? null : pcopy(p); }
+        Purchase purchaseByDescription(int userId, String description) {
+            for (Purchase p : allPurchases(userId)) if (description.equals(p.getDescription())) return p;
+            return null;
+        }
+        int purchasePending(int userId) {
+            int n = 0;
+            for (Purchase p : purRows) if (purUser.get(p.getId()) == userId && !SyncStatus.SYNCED.equals(p.getSyncStatus())) n++;
+            return n;
+        }
+
+        // ============================================================ Local Style catalog (twin of BrandSql / BrandDao)
+        final Map<Integer, Brand> brandRows = new HashMap<>();
+        List<Brand> catalog() {                                           // SELECT_ALL: A to Z, case ignored
+            List<Brand> out = new ArrayList<>(brandRows.values());
+            Collections.sort(out, new Comparator<Brand>() {
+                public int compare(Brand a, Brand b) {
+                    int byName = a.getName().compareToIgnoreCase(b.getName());
+                    return byName != 0 ? byName : a.getId() - b.getId();
+                }
+            });
+            return out;
+        }
+        Brand brandByName(String name) { for (Brand b : brandRows.values()) if (b.getName().equals(name)) return b; return null; }
+
+        final BrandStore brandStore = new BrandStore() {
+            public List<Brand> getAll() { return catalog(); }
+            public void upsert(Brand brand) { brandRows.put(brand.getId(), brand); }
+            public void deleteRow(int id) { brandRows.remove(id); }
+        };
+
+        final BudgetStore budgets = new BudgetPart();
+        final PurchaseStore purchases = new PurchasePart();
+
+        class BudgetPart implements BudgetStore {
+            public List<BudgetRow> getAllRows(int userId) {
+                List<BudgetRow> out = new ArrayList<>();
+                for (BudRec b : budRecs) if (b.userId == userId) out.add(new BudgetRow(b.month, b.amount, b.status, b.version));
+                Collections.sort(out, new Comparator<BudgetRow>() { public int compare(BudgetRow a, BudgetRow b) { return a.getMonth().compareTo(b.getMonth()); } });
+                return out;
+            }
+            public void markSynced(int userId, String month, int expectedVersion) {
+                BudRec b = budFind(userId, month);
+                if (b != null && b.version == expectedVersion && SyncStatus.BUDGET_PENDING_SET.equals(b.status)) b.status = SyncStatus.SYNCED;
+            }
+            public void insertFromRemote(int userId, String month, double amount) {
+                BudRec b = new BudRec(); b.userId = userId; b.month = month; b.amount = amount; b.status = SyncStatus.SYNCED; b.version = 1; budRecs.add(b);
+            }
+            public void overwriteFromRemote(int userId, String month, int expectedVersion, double amount) {
+                BudRec b = budFind(userId, month);
+                if (b != null && b.version == expectedVersion && SyncStatus.SYNCED.equals(b.status)) b.amount = amount;
+            }
+            public void deleteSyncedRow(int userId, String month) {
+                BudRec b = budFind(userId, month);
+                if (b != null && SyncStatus.SYNCED.equals(b.status)) budRecs.remove(b);
+            }
+        }
+
+        class PurchasePart implements PurchaseStore {
+            public List<Purchase> getAllRows(int userId) {
+                List<Purchase> out = new ArrayList<>();
+                for (Purchase p : purRows) if (purUser.get(p.getId()) == userId) out.add(pcopy(p));
+                return out;
+            }
+            public void markCreated(int localId, int remoteId) {
+                Purchase p = purFind(localId); if (p == null) return;
+                p.setRemoteId(remoteId);
+                if (SyncStatus.PENDING_CREATE.equals(p.getSyncStatus())) p.setSyncStatus(SyncStatus.SYNCED);
+            }
+            public void linkToRemote(int localId, int remoteId) { markCreated(localId, remoteId); }
+            public void overwriteFromRemote(int localId, Purchase remote) {
+                Purchase p = purFind(localId);
+                if (p == null || !SyncStatus.SYNCED.equals(p.getSyncStatus())) return;
+                Purchase n = new Purchase(localId, remote.getDescription(), remote.getAmount(), remote.getDate());
+                n.setRemoteId(remote.getRemoteId()); n.setClientUuid(p.getClientUuid()); n.setSyncStatus(SyncStatus.SYNCED);
+                purRows.set(purRows.indexOf(p), n);
+            }
+            public void insertFromRemote(int userId, Purchase remote) {
+                Purchase n = new Purchase(nextPurchaseId++, remote.getDescription(), remote.getAmount(), remote.getDate());
+                n.setRemoteId(remote.getRemoteId());
+                n.setClientUuid(remote.getClientUuid() != null ? remote.getClientUuid() : UUID.randomUUID().toString());
+                n.setSyncStatus(SyncStatus.SYNCED);
+                purRows.add(n); purUser.put(n.getId(), userId);
+            }
+            public void deleteRow(int localId) { Purchase p = purFind(localId); if (p != null) purRows.remove(p); }
+        }
+
         final OutfitStore outfits = new OutfitPart();
         final PlanStore plan = new PlanPart();
 
@@ -371,6 +527,30 @@ public class E2E {
         }
         public void removePlan(int day) throws ApiException { down(); real.removePlan(day); }
         public List<PlanRow> pullPlan() throws ApiException { down(); return real.pullPlan(); }
+
+        // --- budgets and purchases
+        Runnable afterSetBudgetOnServer = null;       // runs after the server stored the budget, before the engine hears about it
+        int losePurchaseCreateResponses = 0;          // create reaches the server, the answer is lost
+        Runnable afterPurchaseCreateOnServer = null;
+        String refusePurchaseCreateOfDescription = null;
+
+        public void setBudget(String month, double amount) throws ApiException {
+            down();
+            real.setBudget(month, amount);
+            if (afterSetBudgetOnServer != null) { Runnable r = afterSetBudgetOnServer; afterSetBudgetOnServer = null; r.run(); }
+        }
+        public List<BudgetRow> pullBudgets() throws ApiException { down(); return real.pullBudgets(); }
+        public Purchase createPurchase(Purchase purchase) throws ApiException {
+            down();
+            if (purchase.getDescription().equals(refusePurchaseCreateOfDescription)) throw new ApiException("refused", 422);
+            Purchase created = real.createPurchase(purchase);
+            if (losePurchaseCreateResponses > 0) { losePurchaseCreateResponses--; throw new ApiException("connection lost", -1); }
+            if (afterPurchaseCreateOnServer != null) { Runnable r = afterPurchaseCreateOnServer; afterPurchaseCreateOnServer = null; r.run(); }
+            return created;
+        }
+        public void deletePurchase(int remoteId) throws ApiException { down(); real.deletePurchase(remoteId); }
+        public List<Purchase> pullPurchases() throws ApiException { down(); return real.pullPurchases(); }
+        public List<Brand> pullBrands() throws ApiException { down(); return real.pullBrands(); }
     }
 
     // ------------------------------------------------------------------ test helpers
@@ -388,6 +568,10 @@ public class E2E {
             for (ClothingItem i : server()) if (name.equals(i.getName())) return i;
             return null;
         }
+        Purchase serverPurchase0(String description) throws ApiException {
+            for (Purchase p : api.pullPurchases()) if (description.equals(p.getDescription())) return p;
+            return null;
+        }
         int serverCountWithUuid(String uuid) throws ApiException {
             int n = 0; for (ClothingItem i : server()) if (uuid.equals(i.getClientUuid())) n++; return n;
         }
@@ -400,7 +584,7 @@ public class E2E {
         return new User(data.getJSONObject("user").getInt("id"), data.getString("token"));
     }
 
-    static SyncResult sync(Phone phone, User u, RemoteApi api) { return new SyncEngine(phone, phone.outfits, phone.plan, api).sync(u.id); }
+    static SyncResult sync(Phone phone, User u, RemoteApi api) { return new SyncEngine(phone, phone.outfits, phone.plan, phone.budgets, phone.purchases, phone.brandStore, api).sync(u.id); }
     static SyncResult sync(Phone phone, User u) { return sync(phone, u, u.api); }
 
     /** Phone and server hold exactly the same items (name, price, category, color, date). */
@@ -481,6 +665,96 @@ public class E2E {
         int n = 0;
         for (Outfit o : u.serverOutfits()) if (uuid.equals(o.getClientUuid())) n++;
         return n;
+    }
+
+    // ------------------------------------------------------------------ helpers for budgets and purchases
+    static JSONObject summary(User u, String month) throws ApiException {
+        return new HttpTransport(u.token).get("budget/get.php?month=" + month);
+    }
+    static Map<String, Double> serverBudgets(User u) throws ApiException {
+        Map<String, Double> m = new TreeMap<>();
+        for (BudgetRow b : u.api.pullBudgets()) m.put(b.getMonth(), b.getAmount());
+        return m;
+    }
+    static Map<String, Double> localBudgets(Phone p, int userId) {
+        Map<String, Double> m = new TreeMap<>();
+        for (Phone.BudRec b : p.budRecs) if (b.userId == userId) m.put(b.month, b.amount);
+        return m;
+    }
+    static Set<String> sigs(List<Purchase> list) {
+        Set<String> s = new TreeSet<>();
+        for (Purchase p : list) s.add(p.getDescription() + "|" + p.getAmount() + "|" + p.getDate());
+        return s;
+    }
+    static boolean samePurchasesAsServer(Phone p, User u) throws ApiException {
+        List<Purchase> server = u.api.pullPurchases();
+        return sigs(p.allPurchases(u.id)).equals(sigs(server)) && p.allPurchases(u.id).size() == server.size();
+    }
+    static boolean sameBudgetsAsServer(Phone p, User u) throws ApiException { return localBudgets(p, u.id).equals(serverBudgets(u)); }
+
+    /** The phone's own calculation (what the Budget screen shows) equals the server's summary of the month. */
+    static boolean summaryMatches(Phone p, User u, String month) throws ApiException {
+        JSONObject s = summary(u, month);
+        double spent = p.totalSpent(u.id, month);
+        if (Math.abs(s.optDouble("spent") - spent) > 0.0001) return false;
+        Double budget = p.budget(u.id, month);
+        if (budget == null) return s.isNull("amount") && s.isNull("percent");
+        return Math.abs(s.optDouble("amount") - budget) < 0.0001
+                && s.optInt("percent") == BudgetMath.percent(spent, budget)
+                && Math.abs(s.optDouble("remaining") - (budget - spent)) < 0.0001;
+    }
+    static int serverPurchasesWithUuid(User u, String uuid) throws ApiException {
+        int n = 0; for (Purchase p : u.api.pullPurchases()) if (uuid.equals(p.getClientUuid())) n++; return n;
+    }
+    static Purchase serverPurchase(User u, String description) throws ApiException {
+        for (Purchase p : u.api.pullPurchases()) if (description.equals(p.getDescription())) return p;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ helpers for the Local Style catalog
+    /** Runs one SQL statement with the mysql command (user root, or MYSQL_USER; password from MYSQL_PWD). */
+    static boolean mysql(String statement) {
+        try {
+            Process p = new ProcessBuilder("mysql", "-u" + (System.getenv("MYSQL_USER") != null ? System.getenv("MYSQL_USER") : "root"),
+                    "chicflow", "-e", statement).inheritIO().start();
+            return p.waitFor() == 0;
+        } catch (IOException | InterruptedException e) {
+            return false;
+        }
+    }
+    static String brandSig(Brand b) {
+        return b.getId() + "|" + b.getName() + "|" + b.getCategory() + "|" + b.getPriceRange() + "|" + b.getWebsiteUrl();
+    }
+    static Set<String> brandSigs(List<Brand> list) {
+        Set<String> out = new TreeSet<>();
+        for (Brand b : list) out.add(brandSig(b));
+        return out;
+    }
+    static boolean sameCatalogAsServer(Phone p, User u) throws ApiException {
+        List<Brand> server = u.api.pullBrands();
+        return brandSigs(p.catalog()).equals(brandSigs(server)) && p.catalog().size() == server.size();
+    }
+    static int addBrand(User admin, String name, String category, String price, String website) throws ApiException {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("name", name); body.put("category", category);
+            if (price != null) body.put("price_range", price);
+            if (website != null) body.put("website_url", website);
+        } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+        return new HttpTransport(admin.token).post("brands/save.php", body).optJSONObject("brand").optInt("id");
+    }
+    static void editBrand(User admin, int id, String name, String category, String price, String website) throws ApiException {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("id", id); body.put("name", name); body.put("category", category);
+            body.put("price_range", price); body.put("website_url", website);
+        } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+        new HttpTransport(admin.token).post("brands/save.php", body);
+    }
+    static void removeBrand(User admin, int id) throws ApiException {
+        JSONObject body = new JSONObject();
+        try { body.put("id", id); } catch (org.json.JSONException e) { throw new IllegalStateException(e); }
+        new HttpTransport(admin.token).post("brands/delete.php", body);
     }
 
     // ================================================================== scenarios
@@ -698,10 +972,12 @@ public class E2E {
 
         // -------------------------------------------------------------
         section("11. Older server data without client_uuid + a big batch");
-        // Needs the "mysql" command line tool (root, database chicflow). Skipped when it is not available.
+        // Needs the "mysql" command line tool and database chicflow. User: root, or the MYSQL_USER variable.
+        // Password: the mysql tool reads the MYSQL_PWD variable (Git Bash: export MYSQL_PWD=yourpassword).
+        // Skipped (2 checks) when mysql is not available or refuses the login.
         boolean inserted = false;
         try {
-            Process mysql = new ProcessBuilder("mysql", "-uroot", "chicflow", "-e",
+            Process mysql = new ProcessBuilder("mysql", "-u" + (System.getenv("MYSQL_USER") != null ? System.getenv("MYSQL_USER") : "root"), "chicflow", "-e",
                     "INSERT INTO clothing_items (user_id, name, category, color, price, date_added) VALUES (" + alice.id + ", 'Legacy Item', 'shirt', 'Blue', 12.5, '2026-01-01')")
                     .inheritIO().start();
             inserted = mysql.waitFor() == 0;
@@ -717,7 +993,7 @@ public class E2E {
             r = sync(legacy, alice);
             check(r.completed && alice.serverByName("Legacy Item edited") != null, "...and can be edited afterwards (update uses the server id)");
         } else {
-            System.out.println("  SKIP  legacy-row check (the mysql command is not available)");
+            System.out.println("  SKIP  legacy-row check (mysql not available or login refused: run  export MYSQL_PWD=yourpassword  first)");
         }
 
         Phone big = new Phone();
@@ -969,6 +1245,299 @@ public class E2E {
                 && c1.pending(carol.id) == 0 && c2.pending(carol.id) == 0, "nothing is pending on the phones any more");
         r = sync(c3, carol);
         check(r.completed && r.pushed == 0 && r.pulled == 0, "a final sync changes nothing");
+
+
+        // =============================================================================================
+        //                                   INCREMENT 3: BUDGET AND PURCHASES
+        // =============================================================================================
+        User erin = register("Erin Budget");
+        User frank = register("Frank Budget");
+
+        section("29. Budget and purchases: first sync (the 300 TND / 180 TND example)");
+        Phone b1 = new Phone();
+        check(b1.budget(erin.id, "2026-10") == null && b1.totalSpent(erin.id, "2026-10") == 0 && b1.purchasesOfMonth(erin.id, "2026-10").isEmpty(),
+                "a new account starts with NO budget and NO purchases (no demo data)");
+        b1.setBudget(erin.id, "2026-10", 300);
+        int hoodie = b1.addPurchase(erin.id, "Grey Hoodie", 60, "2026-10-03");
+        int sweater = b1.addPurchase(erin.id, "Knit Sweater", 80, "2026-10-08");
+        int purBelt = b1.addPurchase(erin.id, "Leather Belt", 40, "2026-10-12");
+        check(b1.totalSpent(erin.id, "2026-10") == 180 && BudgetMath.percent(180, 300) == 60, "offline, the phone already shows 180 spent = 60%");
+        check(b1.budgetPending(erin.id) == 1 && b1.purchasePending(erin.id) == 3 && serverBudgets(erin).isEmpty() && erin.api.pullPurchases().isEmpty(),
+                "1 budget + 3 purchases waiting, server empty");
+        r = sync(b1, erin);
+        check(r.completed && !r.offline && r.pushed == 4 && r.failed == 0, "sync completed, 4 changes pushed");
+        check(b1.budgetPending(erin.id) == 0 && b1.purchasePending(erin.id) == 0, "nothing pending any more");
+        check(sameBudgetsAsServer(b1, erin) && samePurchasesAsServer(b1, erin), "phone and server hold the same budget and the same purchases");
+        JSONObject sum = summary(erin, "2026-10");
+        check(sum.optDouble("amount") == 300 && sum.optDouble("spent") == 180 && sum.optInt("percent") == 60 && sum.optDouble("remaining") == 120,
+                "the SERVER's own summary says 300 / 180 spent / 60% / 120 left");
+        check(summaryMatches(b1, erin, "2026-10"), "the phone's calculation matches the server's summary");
+        check(b1.purchaseRaw(hoodie).getRemoteId() > 0 && b1.purchaseRaw(hoodie).getSyncStatus().equals(SyncStatus.SYNCED)
+                && erin.serverPurchase0("Grey Hoodie").getClientUuid().equals(b1.purchaseRaw(hoodie).getClientUuid()), "local rows got their server ids; the client_uuid reached the server");
+        r = sync(b1, erin);
+        check(r.completed && r.pushed == 0 && r.pulled == 0, "a second sync with no changes does nothing");
+
+        section("30. Purchases count in THEIR month; the budget is per month");
+        b1.addPurchase(erin.id, "Last month shoes", 50, "2026-09-30");
+        b1.addPurchase(erin.id, "Cents purchase", 19.99, "2026-09-05");
+        b1.setBudget(erin.id, "2026-09", 100);
+        sync(b1, erin);
+        check(b1.totalSpent(erin.id, "2026-09") == 69.99 && b1.totalSpent(erin.id, "2026-10") == 180, "September 69.99, October still 180");
+        check(summaryMatches(b1, erin, "2026-09") && summaryMatches(b1, erin, "2026-10"), "both months match the server's summary (percent 70 and 60)");
+        check(summary(erin, "2026-11").isNull("amount") && b1.budget(erin.id, "2026-11") == null && summaryMatches(b1, erin, "2026-11"),
+                "a month without budget: no amount, no percent, on the phone and on the server");
+
+        section("30b. The percentage formula: same answer as the server, also on exact halves");
+        check(BudgetMath.percent(180, 300) == 60 && BudgetMath.percent(0, 300) == 0 && BudgetMath.percent(50, 0) == 0 && BudgetMath.percent(50, -5) == 0,
+                "180 of 300 = 60, nothing spent = 0, no usable budget = 0");
+        check(BudgetMath.percent(58, 400) == 15 && BudgetMath.percent(1, 3) == 33 && BudgetMath.percent(2, 3) == 67 && BudgetMath.percent(400, 300) == 133 && BudgetMath.percent(0.5, 400) == 0,
+                "58 of 400 = 14.5% -> 15 (rounds up like PHP), 1/3 -> 33, 2/3 -> 67, over budget -> 133");
+        User gina = register("Gina Percent");
+        Phone pg = new Phone();
+        String[][] cases = {{"58", "400"}, {"7", "40"}, {"1", "8"}, {"33", "200"}, {"12.5", "100"}, {"0.35", "70"}, {"99.99", "100"}, {"123.45", "100.1"}, {"1", "3"}, {"1999.99", "1000"}};
+        boolean allPercentsMatch = true;
+        for (int i = 0; i < cases.length; i++) {
+            String month = String.format("2027-%02d", i + 1);
+            pg.setBudget(gina.id, month, Double.parseDouble(cases[i][1]));
+            pg.addPurchase(gina.id, "Case " + i, Double.parseDouble(cases[i][0]), month + "-10");
+        }
+        sync(pg, gina);
+        for (int i = 0; i < cases.length; i++) {
+            String month = String.format("2027-%02d", i + 1);
+            if (!summaryMatches(pg, gina, month)) { allPercentsMatch = false; System.out.println("  mismatch: " + cases[i][0] + " of " + cases[i][1]); }
+        }
+        check(allPercentsMatch, "10 tricky spent/budget pairs: the phone's percent, remaining and spent equal the server's summary");
+
+        section("31. Changing the budget, and money with cents");
+        b1.setBudget(erin.id, "2026-10", 500.456);
+        check(b1.budget(erin.id, "2026-10") == 500.46 && b1.budgetStatus(erin.id, "2026-10").equals(SyncStatus.BUDGET_PENDING_SET), "typed 500.456 -> kept as 500.46, pending");
+        r = sync(b1, erin);
+        check(r.completed && r.pushed == 1 && summary(erin, "2026-10").optDouble("amount") == 500.46 && summaryMatches(b1, erin, "2026-10"),
+                "new amount reached the server (36% of 500.46)");
+
+        section("32. Deleting purchases");
+        b1.deletePurchase(erin.id, purBelt);
+        check(b1.totalSpent(erin.id, "2026-10") == 140 && b1.purchasesOfMonth(erin.id, "2026-10").size() == 2 && summary(erin, "2026-10").optDouble("spent") == 180,
+                "the deleted purchase leaves the list and the total at once; the server still has it");
+        r = sync(b1, erin);
+        check(r.completed && r.pushed == 1 && r.pulled == 0 && b1.purchaseRaw(purBelt) == null && serverPurchase(erin, "Leather Belt") == null && summaryMatches(b1, erin, "2026-10"), "delete reached the server (1 pushed), the row is gone");
+        int purGhost = b1.addPurchase(erin.id, "Bought and regretted", 10, "2026-10-20");
+        b1.deletePurchase(erin.id, purGhost);
+        r = sync(b1, erin);
+        check(r.completed && b1.purchaseRaw(purGhost) == null && serverPurchase(erin, "Bought and regretted") == null && r.pushed == 0,
+                "added then deleted before any sync: it never reaches the server (nothing pushed)");
+
+        section("33. Offline: nothing is lost");
+        Flaky down = new Flaky(erin.api);
+        down.offline = true;
+        b1.setBudget(erin.id, "2026-12", 250);
+        int coat = b1.addPurchase(erin.id, "Winter coat", 200, "2026-12-02");
+        b1.deletePurchase(erin.id, sweater);
+        r = sync(b1, erin, down);
+        check(r.offline && !r.completed && b1.budgetPending(erin.id) == 1 && b1.purchasePending(erin.id) == 2, "offline: sync stops, 1 budget + 2 purchase changes stay pending");
+        check(b1.totalSpent(erin.id, "2026-12") == 200 && b1.totalSpent(erin.id, "2026-10") == 60, "the screens keep working offline (totals already updated)");
+        down.offline = false;
+        r = sync(b1, erin, down);
+        check(r.completed && r.pushed == 3 && b1.budgetPending(erin.id) == 0 && b1.purchasePending(erin.id) == 0, "back online: the 3 waiting changes go through");
+        check(sameBudgetsAsServer(b1, erin) && samePurchasesAsServer(b1, erin) && summaryMatches(b1, erin, "2026-12") && summaryMatches(b1, erin, "2026-10"), "phone and server identical again");
+
+        section("34. A second device (same account)");
+        Phone b2 = new Phone();
+        r = sync(b2, erin);
+        check(r.completed && sameBudgetsAsServer(b2, erin) && samePurchasesAsServer(b2, erin) && b2.budgetPending(erin.id) == 0 && b2.purchasePending(erin.id) == 0,
+                "a new phone downloads every budget and purchase");
+        check(b2.totalSpent(erin.id, "2026-10") == 60 && b2.budget(erin.id, "2026-10") == 500.46 && summaryMatches(b2, erin, "2026-10"), "its totals match the server");
+        b2.setBudget(erin.id, "2026-10", 400);
+        b2.addPurchase(erin.id, "Scarf from device 2", 25, "2026-10-15");
+        b2.deletePurchase(erin.id, b2.purchaseByDescription(erin.id, "Grey Hoodie").getId());
+        sync(b2, erin);
+        r = sync(b1, erin);
+        check(b1.budget(erin.id, "2026-10") == 400 && b1.purchaseByDescription(erin.id, "Scarf from device 2") != null && b1.purchaseByDescription(erin.id, "Grey Hoodie") == null,
+                "budget change, new purchase and deletion made on device 2 all arrive on device 1");
+        check(samePurchasesAsServer(b1, erin) && sameBudgetsAsServer(b1, erin) && summaryMatches(b1, erin, "2026-10"), "device 1 matches the server again");
+
+        section("35. A lost answer does not duplicate the purchase");
+        Flaky lossy = new Flaky(erin.api);
+        lossy.losePurchaseCreateResponses = 1;
+        int tie = b1.addPurchase(erin.id, "Silk tie", 33, "2026-10-21");
+        String tieUuid = b1.purchaseRaw(tie).getClientUuid();
+        r = sync(b1, erin, lossy);
+        check(r.offline && serverPurchasesWithUuid(erin, tieUuid) == 1 && b1.purchaseRaw(tie).getSyncStatus().equals(SyncStatus.PENDING_CREATE),
+                "the server got the purchase but the answer was lost: the phone still has it pending");
+        r = sync(b1, erin, lossy);
+        check(r.completed && serverPurchasesWithUuid(erin, tieUuid) == 1 && b1.purchaseRaw(tie).getSyncStatus().equals(SyncStatus.SYNCED)
+                && b1.purchaseRaw(tie).getRemoteId() > 0, "the retry is recognised by its client_uuid: still ONE purchase on the server");
+        check(summaryMatches(b1, erin, "2026-10"), "...and the month is not counted twice");
+
+        section("35b. Deleted on the phone before it ever learned the server id");
+        Flaky lossy2 = new Flaky(erin.api);
+        lossy2.losePurchaseCreateResponses = 1;
+        int purCap = b1.addPurchase(erin.id, "Baseball purCap", 15, "2026-10-24");
+        r = sync(b1, erin, lossy2);
+        check(r.offline && serverPurchase(erin, "Baseball purCap") != null && b1.purchaseRaw(purCap).getRemoteId() == 0,
+                "the server has the purCap, but the phone never heard back (no server id)");
+        b1.deletePurchase(erin.id, purCap);
+        r = sync(b1, erin);
+        check(r.completed && serverPurchase(erin, "Baseball purCap") == null && b1.purchaseRaw(purCap) == null && b1.purchaseByDescription(erin.id, "Baseball purCap") == null,
+                "the server's copy was found by its client_uuid and deleted; it does not come back");
+        check(summaryMatches(b1, erin, "2026-10") && samePurchasesAsServer(b1, erin), "totals are right again");
+
+        section("36. Changes made while a sync is running");
+        Flaky busy = new Flaky(erin.api);
+        busy.afterSetBudgetOnServer = () -> b1.setBudget(erin.id, "2026-10", 700);
+        b1.setBudget(erin.id, "2026-10", 650);
+        r = sync(b1, erin, busy);
+        check(r.completed && b1.budget(erin.id, "2026-10") == 700 && b1.budgetStatus(erin.id, "2026-10").equals(SyncStatus.BUDGET_PENDING_SET),
+                "budget changed WHILE its push was running: the new amount is kept and stays pending");
+        check(summary(erin, "2026-10").optDouble("amount") == 650, "...the server has the older 650 for now");
+        r = sync(b1, erin);
+        check(r.completed && summary(erin, "2026-10").optDouble("amount") == 700 && b1.budgetPending(erin.id) == 0, "the next sync sends 700");
+        Flaky busy2 = new Flaky(erin.api);
+        int purHat = b1.addPurchase(erin.id, "Wool purHat", 18, "2026-10-22");
+        busy2.afterPurchaseCreateOnServer = () -> b1.deletePurchase(erin.id, purHat);
+        r = sync(b1, erin, busy2);
+        check(r.completed && b1.purchaseRaw(purHat) != null && b1.purchaseRaw(purHat).getSyncStatus().equals(SyncStatus.PENDING_DELETE) && b1.purchaseRaw(purHat).getRemoteId() > 0
+                && b1.purchaseByDescription(erin.id, "Wool purHat") == null, "deleted WHILE its create was in flight: hidden, and kept as pending_delete with its server id");
+        r = sync(b1, erin);
+        check(r.completed && b1.purchaseRaw(purHat) == null && serverPurchase(erin, "Wool purHat") == null, "the next sync deletes it on the server");
+
+        section("37. The server refuses one change");
+        Flaky strict = new Flaky(erin.api);
+        strict.refusePurchaseCreateOfDescription = "Refused thing";
+        b1.addPurchase(erin.id, "Refused thing", 5, "2026-10-23");
+        b1.addPurchase(erin.id, "Accepted thing", 6, "2026-10-23");
+        b1.setBudget(erin.id, "2026-08", 90);
+        r = sync(b1, erin, strict);
+        check(r.completed && r.failed == 1 && serverPurchase(erin, "Accepted thing") != null && serverPurchase(erin, "Refused thing") == null && serverBudgets(erin).containsKey("2026-08"),
+                "1 change refused (422), the others still went through");
+        b1.deletePurchase(erin.id, b1.purchaseByDescription(erin.id, "Refused thing").getId());
+        r = sync(b1, erin);
+        check(r.completed && r.failed == 0, "after the user deletes the refused purchase, sync is clean again");
+
+        section("38. Changes made on the server while the phone has its own");
+        Purchase onServer = serverPurchase(erin, "Accepted thing");
+        erin.api.deletePurchase(onServer.getRemoteId());                 // another client deletes it
+        erin.api.setBudget("2026-08", 95);                                // ...and changes a budget
+        r = sync(b1, erin);
+        check(r.completed && b1.purchaseByDescription(erin.id, "Accepted thing") == null && b1.budget(erin.id, "2026-08") == 95,
+                "a purchase deleted and a budget changed on the server reach the phone");
+        b1.setBudget(erin.id, "2026-08", 120);
+        erin.api.setBudget("2026-08", 111);
+        r = sync(b1, erin);
+        check(r.completed && summary(erin, "2026-08").optDouble("amount") == 120 && b1.budget(erin.id, "2026-08") == 120, "same month changed on both sides: the phone's pending change wins (last write wins)");
+        b2 = new Phone();
+        sync(b2, erin);
+        check(b2.budget(erin.id, "2026-08") == 120, "...and a fresh device sees the winner");
+
+        section("39. Privacy of budgets and purchases");
+        Purchase erinCoat = serverPurchase(erin, "Winter coat");
+        try { frank.api.deletePurchase(erinCoat.getRemoteId()); check(false, "frank deletes erin's purchase"); }
+        catch (ApiException e) { check(e.isNotFound(), "frank cannot delete erin's purchase (404)"); }
+        check(serverPurchase(erin, "Winter coat") != null, "...and it is still there");
+        frank.api.setBudget("2026-10", 10);
+        check(serverBudgets(erin).get("2026-10") == 700 && serverBudgets(frank).size() == 1, "frank's budget for the same month is separate from erin's");
+        Phone pf = new Phone();
+        r = sync(pf, frank);
+        check(r.completed && pf.allPurchases(frank.id).isEmpty() && pf.budget(frank.id, "2026-10") == 10 && pf.budget(frank.id, "2026-12") == null,
+                "frank's phone gets none of erin's purchases or budgets");
+        Phone shared = new Phone();                                       // two accounts on one phone never mix
+        sync(shared, erin); sync(shared, frank);
+        check(shared.totalSpent(erin.id, "2026-12") == 200 && shared.totalSpent(frank.id, "2026-12") == 0 && shared.budget(frank.id, "2026-12") == null,
+                "two accounts on the same phone keep separate budgets and purchases");
+
+        section("40. Everything converges");
+        Phone b3 = new Phone();
+        sync(b3, erin); sync(b1, erin); sync(b2, erin);
+        check(sameBudgetsAsServer(b1, erin) && sameBudgetsAsServer(b2, erin) && sameBudgetsAsServer(b3, erin), "three phones show exactly the server's budgets");
+        check(samePurchasesAsServer(b1, erin) && samePurchasesAsServer(b2, erin) && samePurchasesAsServer(b3, erin), "...and exactly the server's purchases");
+        boolean allMonths = true;
+        for (String m : new String[]{"2026-08", "2026-09", "2026-10", "2026-11", "2026-12"}) allMonths &= summaryMatches(b1, erin, m) && summaryMatches(b3, erin, m);
+        check(allMonths, "every month's total, remaining and percent equals the server's summary");
+        check(b1.budgetPending(erin.id) == 0 && b1.purchasePending(erin.id) == 0 && b2.budgetPending(erin.id) == 0 && b2.purchasePending(erin.id) == 0, "nothing is pending on the phones any more");
+        r = sync(b3, erin);
+        check(r.completed && r.pushed == 0 && r.pulled == 0, "a final sync changes nothing");
+
+
+        // =============================================================================================
+        //                                   INCREMENT 4: LOCAL STYLE CATALOG
+        // =============================================================================================
+        section("41. Local Style catalog: the phone keeps a copy of the server's brands");
+        mysql("DELETE FROM brands WHERE name LIKE 'ZZ Sync%'");           // leftovers of an interrupted run
+        User ines = register("Ines Admin");
+        User hana = register("Hana Reader");
+        boolean canPromote = mysql("UPDATE users SET role = 'admin' WHERE id = " + ines.id);
+        if (!canPromote) {
+            System.out.println("  SKIP  catalog checks (mysql not available or login refused: run  export MYSQL_PWD=yourpassword  first)");
+        } else {
+            try {
+                Phone ph = new Phone();
+                r = sync(ph, hana);
+                check(r.completed && sameCatalogAsServer(ph, hana), "a new phone downloads the catalog (whatever it holds, here maybe nothing)");
+                int base = ph.catalog().size();
+
+                int idA = addBrand(ines, "ZZ Sync Brand A", "clothing", "50-150 TND", "zz-sync-a.tn");
+                int idB = addBrand(ines, "zz sync brand b", "shoes", null, null);
+                check(ph.brandByName("ZZ Sync Brand A") == null, "the administrator added 2 brands on the server: the phone does not have them yet");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 2 && ph.catalog().size() == base + 2 && sameCatalogAsServer(ph, hana), "the next sync brings the 2 new brands (2 pulled)");
+                Brand a = ph.brandByName("ZZ Sync Brand A"), b = ph.brandByName("zz sync brand b");
+                check(a != null && a.getId() == idA && a.getCategory().equals("clothing") && a.getPriceRange().equals("50-150 TND") && a.getWebsiteUrl().equals("https://zz-sync-a.tn") && a.hasWebsite(),
+                        "all the fields arrive; the website got https:// from the server");
+                check(b != null && b.getId() == idB && b.getPriceRange().equals("") && b.getWebsiteUrl().equals("") && !b.hasWebsite(),
+                        "a brand without price range or website has empty texts (not the word \"null\")");
+                List<Brand> sorted = ph.catalog();
+                int posA = -1, posB = -1;
+                for (int i = 0; i < sorted.size(); i++) { if (sorted.get(i).getId() == idA) posA = i; if (sorted.get(i).getId() == idB) posB = i; }
+                check(posA >= 0 && posB == posA + 1 || posA >= 0 && posB > posA, "the list is sorted A to Z ignoring upper/lower case (A before b)");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 0 && r.pushed == 0, "a second sync changes nothing");
+
+                editBrand(ines, idA, "ZZ Sync Brand A2", "clothing", "20-40 TND", "http://zz-sync-a.tn/shop");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("ZZ Sync Brand A") == null && ph.brandByName("ZZ Sync Brand A2") != null
+                        && ph.brandByName("ZZ Sync Brand A2").getId() == idA && ph.brandByName("ZZ Sync Brand A2").getPriceRange().equals("20-40 TND")
+                        && sameCatalogAsServer(ph, hana), "a brand edited by the administrator is updated on the phone (same id, no duplicate)");
+
+                // One single field changed at a time: each one must be noticed
+                editBrand(ines, idA, "ZZ Sync Brand A2", "clothing", "20-40 TND", "https://zz-sync-a.tn/new-page");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("ZZ Sync Brand A2").getWebsiteUrl().equals("https://zz-sync-a.tn/new-page"), "only the website changed: noticed");
+                editBrand(ines, idA, "ZZ Sync Brand A2", "clothing", "25-45 TND", "https://zz-sync-a.tn/new-page");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("ZZ Sync Brand A2").getPriceRange().equals("25-45 TND"), "only the price range changed: noticed");
+                editBrand(ines, idA, "ZZ Sync Brand A2", "shoes", "25-45 TND", "https://zz-sync-a.tn/new-page");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("ZZ Sync Brand A2").getCategory().equals("shoes"), "only the category changed: noticed");
+                editBrand(ines, idA, "ZZ Sync Brand A3", "shoes", "25-45 TND", "https://zz-sync-a.tn/new-page");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("ZZ Sync Brand A3") != null && ph.brandByName("ZZ Sync Brand A2") == null, "only the name changed: noticed");
+                editBrand(ines, idA, "ZZ Sync Brand A2", "shoes", "25-45 TND", "https://zz-sync-a.tn/new-page");
+                sync(ph, hana);
+
+                Flaky off = new Flaky(hana.api);
+                off.offline = true;
+                removeBrand(ines, idB);
+                r = sync(ph, hana, off);
+                check(r.offline && !r.completed && ph.brandByName("zz sync brand b") != null && ph.brandByName("ZZ Sync Brand A2") != null,
+                        "offline: the phone keeps showing its last copy of the catalog");
+                r = sync(ph, hana);
+                check(r.completed && r.pulled == 1 && ph.brandByName("zz sync brand b") == null && sameCatalogAsServer(ph, hana),
+                        "back online: the brand the administrator removed disappears");
+
+                Phone other = new Phone();
+                sync(other, ines);
+                check(sameCatalogAsServer(other, ines) && other.brandByName("ZZ Sync Brand A2") != null, "every user and every device gets the same catalog (the administrator too)");
+
+                // Nothing the catalog does touches the other data
+                check(ph.budRecs.isEmpty() && ph.purRows.isEmpty(), "the catalog sync does not create budget or purchase rows");
+
+                removeBrand(ines, idA);
+                r = sync(ph, hana);
+                check(r.completed && ph.catalog().size() == base && sameCatalogAsServer(ph, hana), "after the test brands are removed, the catalog is back to " + base);
+            } finally {
+                mysql("DELETE FROM brands WHERE name LIKE 'ZZ Sync%'");
+            }
+        }
 
         System.out.println("\n" + (failed == 0 ? "ALL " + passed + " SYNC CHECKS PASSED" : failed + " FAILED, " + passed + " passed"));
         System.exit(failed == 0 ? 0 : 1);

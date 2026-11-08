@@ -8,6 +8,9 @@ import com.chicflow.tunisia.network.ApiException;
  *    1. clothes   (push, then pull)
  *    2. outfits   (push, then pull)   needs the server ids of the clothes
  *    3. the weekly plan (push, then pull)   needs the server ids of the outfits
+ *    4. the monthly budgets (push, then pull)
+ *    5. the purchases (push, then pull)
+ *    6. the Local Style catalog (pull only: only an administrator changes it)
  *
  * Rules worth knowing:
  *  - If the connection fails, the sync stops and every change stays pending. Nothing is lost.
@@ -22,11 +25,18 @@ public class SyncEngine {
     private final ItemSync items;
     private final OutfitSync outfits;
     private final PlanSync plan;
+    private final BudgetSync budgets;
+    private final PurchaseSync purchases;
+    private final BrandSync brands;
 
-    public SyncEngine(LocalStore itemStore, OutfitStore outfitStore, PlanStore planStore, RemoteApi remote) {
+    public SyncEngine(LocalStore itemStore, OutfitStore outfitStore, PlanStore planStore,
+                      BudgetStore budgetStore, PurchaseStore purchaseStore, BrandStore brandStore, RemoteApi remote) {
         this.items = new ItemSync(itemStore, remote);
         this.outfits = new OutfitSync(outfitStore, items, remote);
         this.plan = new PlanSync(planStore, outfits, remote);
+        this.budgets = new BudgetSync(budgetStore, remote);
+        this.purchases = new PurchaseSync(purchaseStore, remote);
+        this.brands = new BrandSync(brandStore, remote);
     }
 
     public SyncResult sync(int userId) {
@@ -40,6 +50,14 @@ public class SyncEngine {
 
             plan.push(userId, result);
             plan.pull(userId, result);
+
+            budgets.push(userId, result);
+            budgets.pull(userId, result);
+
+            purchases.push(userId, result);
+            purchases.pull(userId, result);
+
+            brands.pull(result);
 
             result.completed = true;
         } catch (ApiException e) {

@@ -97,7 +97,7 @@ check($tokenA !== $tokenB && strlen($tokenA) === 64, 'two users registered, toke
 
 // ---------------------------------------------------------------------
 section('Authentication and HTTP methods');
-foreach (['clothes/list.php', 'outfits/list.php', 'budget/get.php', 'budget/purchases_list.php',
+foreach (['clothes/list.php', 'outfits/list.php', 'budget/get.php', 'budget/list.php', 'budget/purchases_list.php',
           'plan/list.php', 'brands/list.php', 'sync/pull.php'] as $endpoint) {
     [$s] = call('GET', $endpoint);
     check($s === 401, "GET $endpoint without token -> 401");
@@ -332,6 +332,12 @@ check(count($r['data']['purchases']) === 5, 'without month: all 5 purchases');
 [$s, $r] = call('POST', 'budget/set.php', ['month' => '2026-10', 'amount' => 500], $tokenA);
 check($s === 200 && $r['data']['amount'] === 500.0 && $r['data']['percent'] === 76, 'setting again replaces the budget (380/500 = 76%)');
 
+[$s, $r] = call('GET', 'budget/list.php', null, $tokenA);
+check($s === 200 && count($r['data']['budgets']) === 1 && $r['data']['budgets'][0]['month'] === '2026-10'
+    && $r['data']['budgets'][0]['amount'] === 500.0, 'budget/list: A has exactly one budget (2026-10, 500)');
+[$s, $r] = call('GET', 'budget/list.php', null, $tokenB);
+check($s === 200 && $r['data']['budgets'] === [], "budget/list: B does not see A's budget");
+
 $u = uuid();
 $payload = ['description' => 'Retry me', 'amount' => 10, 'purchase_date' => '2026-11-02', 'client_uuid' => $u];
 [$s1, $r1] = call('POST', 'budget/purchase_add.php', $payload, $tokenA);
@@ -409,11 +415,94 @@ check($r['data']['plan'] === [], 'deleting an outfit clears it from the plan');
 // ---------------------------------------------------------------------
 section('Brands and roles');
 [$s, $r] = call('GET', 'brands/list.php', null, $tokenA);
-check($s === 200 && $r['data']['brands'] === [], 'normal user can read the (empty) catalog');
+check($s === 200 && is_array($r['data']['brands']), 'normal user can read the catalog');
+$brandsBefore = count($r['data']['brands'] ?? []);
 [$s] = call('POST', 'brands/save.php', ['name' => 'Some Brand', 'category' => 'clothing'], $tokenA);
 check($s === 403, 'normal user cannot add a brand -> 403');
 [$s] = call('POST', 'brands/delete.php', ['id' => 1], $tokenA);
 check($s === 403, 'normal user cannot delete a brand -> 403');
+
+// Admin checks: the role cannot be set through the API, so the test promotes its own temporary user directly
+// in MySQL (needs backend/config/config.php, i.e. a test run on the same PC as the database).
+// The test brands are named "ZZ Test ..." and are ALWAYS removed again: the real catalog is never touched.
+[$tokenAdmin, $emailAdmin] = register('Admin Test');
+$pdo = null;
+try {
+    $cfg = require __DIR__ . '/../config/config.php';
+    $pdo = new PDO(
+        'mysql:host=' . $cfg['db']['host'] . ';dbname=' . $cfg['db']['name'] . ';charset=utf8mb4',
+        $cfg['db']['user'], $cfg['db']['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+} catch (Throwable $e) {
+    $pdo = null;
+}
+if ($pdo === null) {
+    echo "  SKIP  admin brand checks (backend/config/config.php not readable from here)\n";
+} else {
+    register_shutdown_function(function () use ($pdo) {
+        $pdo->exec("DELETE FROM brands WHERE name LIKE 'ZZ Test%'");
+    });
+    [$s, $r] = call('POST', 'auth/register.php', ['name' => 'Sneaky', 'email' => 'test_' . bin2hex(random_bytes(4)) . '@example.com',
+        'password' => 'secret123', 'role' => 'admin']);
+    check($s === 201 && $r['data']['user']['role'] === 'user', 'registering with "role":"admin" in the body still gives a normal user');
+
+    $pdo->prepare("UPDATE users SET role = 'admin' WHERE email = ?")->execute([strtolower($emailAdmin)]);
+
+    [$s, $r] = call('POST', 'brands/save.php', ['name' => 'ZZ Test Brand B', 'category' => 'shoes', 'price_range' => '50-150 TND', 'website_url' => 'zz-test-brand.tn'], $tokenAdmin);
+    $b1 = $r['data']['brand'] ?? [];
+    check($s === 201 && ($b1['id'] ?? 0) > 0 && $b1['name'] === 'ZZ Test Brand B' && $b1['price_range'] === '50-150 TND'
+        && $b1['website_url'] === 'https://zz-test-brand.tn', 'admin creates a brand (201), the website gets https://');
+    [$s, $r] = call('POST', 'brands/save.php', ['name' => 'ZZ Test Brand A', 'category' => 'clothing'], $tokenAdmin);
+    $b2 = $r['data']['brand'] ?? [];
+    check($s === 201 && $b2['price_range'] === null && $b2['website_url'] === null, 'price range and website are optional (null)');
+
+    [$s, $r] = call('GET', 'brands/list.php', null, $tokenA);
+    $names = array_column($r['data']['brands'], 'name');
+    check($s === 200 && count($names) === $brandsBefore + 2 && in_array('ZZ Test Brand A', $names, true), 'a normal user sees the brands the admin added');
+    $posA = array_search('ZZ Test Brand A', $names, true);
+    $posB = array_search('ZZ Test Brand B', $names, true);
+    check($posA !== false && $posB !== false && $posA < $posB, 'the list is sorted by name (A before B)');
+
+    [$s, $r] = call('POST', 'brands/save.php', ['id' => $b2['id'], 'name' => 'ZZ Test Brand A2', 'category' => 'clothing', 'price_range' => '20-40 TND', 'website_url' => 'http://zz-test-a.tn/shop'], $tokenAdmin);
+    check($s === 200 && $r['data']['brand']['id'] === $b2['id'] && $r['data']['brand']['name'] === 'ZZ Test Brand A2'
+        && $r['data']['brand']['website_url'] === 'http://zz-test-a.tn/shop', 'admin updates a brand (same id, 200)');
+    [$s] = call('POST', 'brands/save.php', ['id' => $b2['id'], 'name' => 'Hacked', 'category' => 'clothing'], $tokenA);
+    check($s === 403, 'a normal user cannot update a brand -> 403');
+
+    foreach ([
+        'name too short'   => ['name' => 'Z', 'category' => 'clothing'],
+        'category missing' => ['name' => 'ZZ Test X'],
+        'category short'   => ['name' => 'ZZ Test X', 'category' => 'c'],
+        'website invalid'  => ['name' => 'ZZ Test X', 'category' => 'clothing', 'website_url' => 'not a website'],
+        'website script'   => ['name' => 'ZZ Test X', 'category' => 'clothing', 'website_url' => 'javascript:alert(1)'],
+        'name is a list'   => ['name' => ['x'], 'category' => 'clothing'],
+    ] as $label => $body) {
+        [$s] = call('POST', 'brands/save.php', $body, $tokenAdmin);
+        check($s === 422, "brand rejected: $label -> 422");
+    }
+    [$s] = call('POST', 'brands/save.php', ['id' => 999999, 'name' => 'ZZ Test Ghost', 'category' => 'clothing'], $tokenAdmin);
+    check($s === 404, 'update of an unknown brand -> 404');
+    [$s] = call('POST', 'brands/save.php', ['id' => 'x', 'name' => 'ZZ Test Ghost', 'category' => 'clothing'], $tokenAdmin);
+    check($s === 422, 'update with a bad id -> 422');
+
+    [$s] = call('POST', 'brands/delete.php', ['id' => $b1['id']], $tokenA);
+    check($s === 403, 'a normal user cannot delete a brand -> 403');
+    [$s] = call('POST', 'brands/delete.php', ['id' => $b1['id']], $tokenAdmin);
+    check($s === 200, 'admin deletes a brand');
+    [$s] = call('POST', 'brands/delete.php', ['id' => $b1['id']], $tokenAdmin);
+    check($s === 404, 'deleting it again -> 404');
+    [$s] = call('POST', 'brands/delete.php', ['id' => 'abc'], $tokenAdmin);
+    check($s === 422, 'delete with a bad id -> 422');
+    [, $r] = call('GET', 'brands/list.php', null, $tokenA);
+    check(!in_array('ZZ Test Brand B', array_column($r['data']['brands'], 'name'), true), '...and the brand is gone from the list');
+
+    $pdo->prepare("UPDATE users SET role = 'user' WHERE email = ?")->execute([strtolower($emailAdmin)]);
+    [$s] = call('POST', 'brands/save.php', ['name' => 'ZZ Test Late', 'category' => 'clothing'], $tokenAdmin);
+    check($s === 403, 'when the admin role is removed in the database, the same token is refused at once');
+    $pdo->exec("DELETE FROM brands WHERE name LIKE 'ZZ Test%'");
+    [, $r] = call('GET', 'brands/list.php', null, $tokenA);
+    check(count($r['data']['brands']) === $brandsBefore, 'the test brands are cleaned up (catalog back to how it was)');
+}
 
 // ---------------------------------------------------------------------
 section('Sync snapshot');

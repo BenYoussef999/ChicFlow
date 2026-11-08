@@ -1,8 +1,11 @@
 package com.chicflow.tunisia.sync;
 
+import com.chicflow.tunisia.models.Brand;
+import com.chicflow.tunisia.models.BudgetRow;
 import com.chicflow.tunisia.models.ClothingItem;
 import com.chicflow.tunisia.models.Outfit;
 import com.chicflow.tunisia.models.PlanRow;
+import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.network.ApiException;
 
 import java.util.List;
@@ -41,4 +44,24 @@ public interface RemoteApi {
 
     /** PlanRow.getOutfitId() = SERVER outfit id. */
     List<PlanRow> pullPlan() throws ApiException;
+
+    // ---------------------------------------------------------------- monthly budgets
+    /** Sets (or replaces) the budget of a month ("2026-10"). */
+    void setBudget(String month, double amount) throws ApiException;
+
+    /** Every budget of the user (BudgetRow.fromServer). */
+    List<BudgetRow> pullBudgets() throws ApiException;
+
+    // ---------------------------------------------------------------- purchases
+    /** Sends a new purchase (with its clientUuid). Returns the server's version, with remoteId set. */
+    Purchase createPurchase(Purchase purchase) throws ApiException;
+
+    void deletePurchase(int remoteId) throws ApiException;
+
+    /** All purchases of the user, as the server has them. */
+    List<Purchase> pullPurchases() throws ApiException;
+
+    // ---------------------------------------------------------------- Local Style catalog (read only here)
+    /** The whole brand catalog (shared by all users). Administrators change it with BrandRepository, not here. */
+    List<Brand> pullBrands() throws ApiException;
 }

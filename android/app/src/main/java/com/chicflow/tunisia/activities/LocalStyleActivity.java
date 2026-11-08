@@ -17,6 +17,7 @@ import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.adapters.BrandAdapter;
 import com.chicflow.tunisia.models.Brand;
 import com.chicflow.tunisia.repository.BrandRepository;
+import com.chicflow.tunisia.sync.SyncManager;
 import com.chicflow.tunisia.utils.SessionManager;
 import com.chicflow.tunisia.utils.UrlUtils;
 import com.google.android.material.appbar.MaterialToolbar;
@@ -29,8 +30,11 @@ import java.util.List;
 /**
  * Local Style: catalog of Tunisian brands. Everybody can read it and open the websites
  * (implicit intent). Only an administrator sees the buttons to add or remove a brand.
+ *
+ * The catalog is a copy kept in SQLite and refreshed by the sync, so it also shows offline.
+ * Adding or removing a brand goes straight to the server (it needs a connection).
  */
-public class LocalStyleActivity extends AppCompatActivity {
+public class LocalStyleActivity extends AppCompatActivity implements SyncManager.Listener {
 
     private final BrandRepository repo = BrandRepository.getInstance();
 
@@ -70,6 +74,26 @@ public class LocalStyleActivity extends AppCompatActivity {
         fab.setVisibility(admin ? View.VISIBLE : View.GONE);
         fab.setOnClickListener(v -> showBrandDialog());
 
+        refresh();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        SyncManager.getInstance().addListener(this);
+        SyncManager.getInstance().requestSync();        // get the latest catalog from the server
+        refresh();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        SyncManager.getInstance().removeListener(this);
+    }
+
+    /** A sync finished: the catalog may have changed on the server. */
+    @Override
+    public void onSyncChanged() {
         refresh();
     }
 
@@ -131,10 +155,22 @@ public class LocalStyleActivity extends AppCompatActivity {
             }
             if (!valid) return;
 
-            repo.add(new Brand(0, name, category, price, url));
-            dialog.dismiss();
-            Toast.makeText(this, R.string.toast_brand_added, Toast.LENGTH_SHORT).show();
-            refresh();
+            View saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            saveButton.setEnabled(false);                    // no double tap while the server answers
+            repo.add(new Brand(0, name, category, price, url), new BrandRepository.Result() {
+                @Override
+                public void onSuccess() {
+                    dialog.dismiss();
+                    Toast.makeText(LocalStyleActivity.this, R.string.toast_brand_added, Toast.LENGTH_SHORT).show();
+                    refresh();
+                }
+
+                @Override
+                public void onError(String message) {
+                    saveButton.setEnabled(true);
+                    Toast.makeText(LocalStyleActivity.this, message, Toast.LENGTH_LONG).show();
+                }
+            });
         });
     }
 
@@ -144,9 +180,18 @@ public class LocalStyleActivity extends AppCompatActivity {
                 .setMessage(brand.getName())
                 .setNegativeButton(R.string.btn_cancel, null)
                 .setPositiveButton(R.string.btn_delete, (dialog, which) -> {
-                    repo.delete(brand.getId());
-                    Toast.makeText(this, R.string.toast_brand_deleted, Toast.LENGTH_SHORT).show();
-                    refresh();
+                    repo.delete(brand.getId(), new BrandRepository.Result() {
+                        @Override
+                        public void onSuccess() {
+                            Toast.makeText(LocalStyleActivity.this, R.string.toast_brand_deleted, Toast.LENGTH_SHORT).show();
+                            refresh();
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            Toast.makeText(LocalStyleActivity.this, message, Toast.LENGTH_LONG).show();
+                        }
+                    });
                 })
                 .show();
     }

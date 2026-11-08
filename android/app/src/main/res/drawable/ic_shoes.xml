@@ -13,7 +13,7 @@
         android:scaleX="0.58"
         android:scaleY="0.58">
         <path
-            android:fillColor="#6C3FC5"
+            android:fillColor="#800020"
             android:pathData="M3,14 L3,17 L21,17 L21,15 C21,13.5 19.5,13 18,12.5 L15,11.5 L13.5,9 L10.5,10.5 L9,8 C8,9 6,12 3,14 Z" />
     </group>
 </vector>

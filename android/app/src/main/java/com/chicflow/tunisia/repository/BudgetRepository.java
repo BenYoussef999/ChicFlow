@@ -1,87 +1,98 @@
 package com.chicflow.tunisia.repository;
 
-import com.chicflow.tunisia.models.Purchase;
+import android.content.Context;
 
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Date;
-import java.util.HashMap;
+import com.chicflow.tunisia.db.BudgetDao;
+import com.chicflow.tunisia.db.DatabaseHelper;
+import com.chicflow.tunisia.db.PurchaseDao;
+import com.chicflow.tunisia.models.Purchase;
+import com.chicflow.tunisia.sync.SyncManager;
+import com.chicflow.tunisia.utils.SessionManager;
+
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.UUID;
 
 /**
- * Monthly budgets and purchases. In memory for now (SQLite + PHP API later).
+ * THE ONLY place where the screens read or write the monthly budgets and the purchases.
  * A month is a text like "2026-10".
+ *
+ * Data lives in SQLite (so the app works offline). Every change is saved locally first and marked
+ * as "pending"; the SyncManager then sends it to the server in the background.
+ * Every call only sees the data of the logged-in user.
+ *
+ * The total spent is CALCULATED from the purchases (same formula as the server), never stored.
  */
 public class BudgetRepository {
 
     private static BudgetRepository instance;
 
-    private final Map<String, Double> budgets = new HashMap<>();
-    private final List<Purchase> purchases = new ArrayList<>();
-    private int nextId = 1;
+    private final BudgetDao budgetDao;
+    private final PurchaseDao purchaseDao;
+    private final SessionManager session;
+
+    public static synchronized void init(Context context) {
+        if (instance == null) {
+            instance = new BudgetRepository(context.getApplicationContext());
+        }
+    }
 
     public static synchronized BudgetRepository getInstance() {
         if (instance == null) {
-            instance = new BudgetRepository();
+            throw new IllegalStateException("BudgetRepository.init() was not called (see ChicFlowApp)");
         }
         return instance;
     }
 
-    private BudgetRepository() {
-        // Demo data for the current month: 300 TND budget, 180 TND spent = 60 %
-        String month = new SimpleDateFormat("yyyy-MM", Locale.US).format(new Date());
-        budgets.put(month, 300.0);
-        addPurchase(new Purchase(0, "Grey Hoodie", 60.00, month + "-03"));
-        addPurchase(new Purchase(0, "Burgundy Knit Sweater", 80.00, month + "-08"));
-        addPurchase(new Purchase(0, "Brown Leather Belt", 40.00, month + "-12"));
+    private BudgetRepository(Context context) {
+        DatabaseHelper database = DatabaseHelper.getInstance(context);
+        this.budgetDao = new BudgetDao(database);
+        this.purchaseDao = new PurchaseDao(database);
+        this.session = new SessionManager(context);
+    }
+
+    private int userId() {
+        return session.getUserId();
     }
 
     /** The budget of a month, or null if none was set. */
     public Double getBudget(String month) {
-        return budgets.get(month);
+        return budgetDao.getAmount(userId(), month);
     }
 
+    /** Saves the budget of a month locally, then syncs. */
     public void setBudget(String month, double amount) {
-        budgets.put(month, amount);
+        budgetDao.setAmount(userId(), month, toCents(amount));
+        SyncManager.getInstance().requestSync();
     }
 
     /** Purchases of a month, newest first. */
     public List<Purchase> purchasesForMonth(String month) {
-        List<Purchase> result = new ArrayList<>();
-        for (Purchase p : purchases) {
-            if (p.getDate().startsWith(month)) result.add(p);
-        }
-        Collections.sort(result, (a, b) -> {
-            int byDate = b.getDate().compareTo(a.getDate());
-            return byDate != 0 ? byDate : Integer.compare(b.getId(), a.getId());
-        });
-        return result;
+        return purchaseDao.forMonth(userId(), month);
     }
 
     /** Total spent in a month: calculated, never stored. */
     public double totalSpent(String month) {
-        double total = 0;
-        for (Purchase p : purchases) {
-            if (p.getDate().startsWith(month)) total += p.getAmount();
-        }
-        return total;
+        return purchaseDao.totalForMonth(userId(), month);
     }
 
+    /** Saves a new purchase locally, then syncs. Sets the purchase's id. */
     public Purchase addPurchase(Purchase purchase) {
-        purchase.setId(nextId++);
-        purchases.add(purchase);
+        Purchase toSave = new Purchase(0, purchase.getDescription(), toCents(purchase.getAmount()), purchase.getDate());
+        toSave.setClientUuid(UUID.randomUUID().toString());
+        purchase.setClientUuid(toSave.getClientUuid());
+        purchase.setId(purchaseDao.insert(userId(), toSave));
+        SyncManager.getInstance().requestSync();
         return purchase;
     }
 
+    /** Deletes a purchase (by its local id): hidden at once, removed from the server at the next sync. */
     public void deletePurchase(int id) {
-        for (int i = 0; i < purchases.size(); i++) {
-            if (purchases.get(i).getId() == id) {
-                purchases.remove(i);
-                return;
-            }
-        }
+        purchaseDao.markDeleted(userId(), id);
+        SyncManager.getInstance().requestSync();
+    }
+
+    /** The server keeps cents (2 decimals), so the phone does too: both always show the same total. */
+    private static double toCents(double amount) {
+        return Math.round(amount * 100.0) / 100.0;
     }
 }
