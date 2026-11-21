@@ -3,6 +3,8 @@ package com.chicflow.tunisia.utils;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.chicflow.tunisia.reminders.ReminderScheduler;
+
 import org.json.JSONObject;
 
 /**
@@ -18,10 +20,11 @@ public class SessionManager {
     private static final String KEY_ROLE = "role";
 
     private final SharedPreferences prefs;
+    private final Context appContext;
 
     public SessionManager(Context context) {
-        prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        appContext = context.getApplicationContext();
+        prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public void saveSession(String token, int userId, String name, String role) {
@@ -31,6 +34,7 @@ public class SessionManager {
                 .putString(KEY_NAME, name)
                 .putString(KEY_ROLE, role)
                 .apply();
+        ReminderScheduler.schedule(appContext);         // this user may already have reminders switched on
     }
 
     /** Saves the "data" part of a login/register answer: { token, user: {id, name, role...} } */
@@ -57,6 +61,7 @@ public class SessionManager {
     public boolean isAdmin()    { return "admin".equals(getRole()); }
 
     public void logout() {
+        ReminderScheduler.cancel(appContext);           // no reminders for a logged-out phone
         prefs.edit().clear().apply();
     }
 }

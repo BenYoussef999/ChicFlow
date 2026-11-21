@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the "camera" folder of the app's cache can be shared with the camera app. -->
+<paths>
+    <cache-path
+        name="camera"
+        path="camera/" />
+</paths>

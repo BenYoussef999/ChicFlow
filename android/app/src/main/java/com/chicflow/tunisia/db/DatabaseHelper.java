@@ -12,7 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "chicflow.db";
-    private static final int DB_VERSION = 4;       // 2: outfits + weekly plan, 3: budgets + purchases, 4: Local Style brands
+    private static final int DB_VERSION = 5;       // 2: outfits + weekly plan, 3: budgets + purchases, 4: Local Style brands, 5: item photos
 
     private static DatabaseHelper instance;
 
@@ -57,5 +57,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         db.execSQL(PurchaseSql.CREATE_INDEX_REMOTE);
 
         db.execSQL(BrandSql.CREATE_TABLE);
+
+        db.execSQL(PhotoSql.CREATE_TABLE);
     }
 }

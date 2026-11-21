@@ -8,7 +8,7 @@ return [
         'host'    => 'localhost',
         'name'    => 'chicflow',
         'user'    => 'root',
-        'pass'    => '',
+        'pass'    => 'root',
         'charset' => 'utf8mb4',
     ],
 

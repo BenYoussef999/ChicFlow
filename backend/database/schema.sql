@@ -15,7 +15,28 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash    VARCHAR(255) NOT NULL,
   role             ENUM('user','admin') NOT NULL DEFAULT 'user',
   style_preference VARCHAR(100) NULL,                 -- e.g. classic, sporty, casual
+  email_verified_at DATETIME NULL,                    -- NULL = the email was not confirmed with the code yet
   created_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rate_events (
+  id         BIGINT AUTO_INCREMENT PRIMARY KEY,
+  bucket     VARCHAR(120) NOT NULL,                   -- what is limited, e.g. "login_fail_pair:<hash>" (emails/IPs are hashed)
+  created_at DATETIME NOT NULL,
+  KEY idx_rate_bucket (bucket, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS email_otps (
+  id         INT AUTO_INCREMENT PRIMARY KEY,
+  user_id    INT NOT NULL,
+  purpose    ENUM('verify','reset') NOT NULL DEFAULT 'verify',   -- verify = confirm the email, reset = forgot password
+  code_hash  VARCHAR(255) NOT NULL,                   -- bcrypt hash of the 6-digit code (the code itself is never stored)
+  expires_at DATETIME NOT NULL,
+  attempts   TINYINT NOT NULL DEFAULT 0,              -- wrong guesses so far
+  consumed   TINYINT(1) NOT NULL DEFAULT 0,           -- 1 = used, replaced by a newer code, or locked
+  created_at DATETIME NOT NULL,
+  KEY idx_otp_user (user_id, created_at),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS auth_tokens (

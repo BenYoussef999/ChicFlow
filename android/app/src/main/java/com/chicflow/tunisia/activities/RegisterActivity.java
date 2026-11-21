@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.network.ApiClient;
 import com.chicflow.tunisia.network.ApiConfig;
+import com.chicflow.tunisia.network.VerificationInfo;
 import com.chicflow.tunisia.utils.SessionManager;
 import com.chicflow.tunisia.utils.Validators;
 import com.google.android.material.button.MaterialButton;
@@ -107,7 +108,19 @@ public class RegisterActivity extends AppCompatActivity {
         ApiClient.getInstance(this).post(ApiConfig.REGISTER, body, new ApiClient.Callback() {
             @Override
             public void onSuccess(JSONObject data) {
-                // The server logs us in right away
+                // The server emailed a code: the account works only after the code is typed
+                VerificationInfo info = VerificationInfo.fromRegisterJson(data, email);
+                if (info != null) {
+                    Intent verify = new Intent(RegisterActivity.this, VerifyEmailActivity.class);
+                    verify.putExtra(VerifyEmailActivity.EXTRA_EMAIL, info.email);
+                    verify.putExtra(VerifyEmailActivity.EXTRA_EMAIL_SENT, info.emailSent);
+                    verify.putExtra(VerifyEmailActivity.EXTRA_RETRY_AFTER, info.retryAfterSeconds);
+                    startActivity(verify);
+                    finish();
+                    return;
+                }
+
+                // Verification switched off on the server: it logs us in right away
                 new SessionManager(RegisterActivity.this).saveFromAuthResponse(data);
                 Intent intent = new Intent(RegisterActivity.this, MainActivity.class);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);

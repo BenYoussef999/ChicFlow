@@ -17,7 +17,10 @@ import com.chicflow.tunisia.db.OutfitDao;
 import com.chicflow.tunisia.db.PlanDao;
 import com.chicflow.tunisia.db.PurchaseDao;
 import com.chicflow.tunisia.network.ApiClient;
+import com.chicflow.tunisia.network.ApiConfig;
+import com.chicflow.tunisia.network.HttpPhotoApi;
 import com.chicflow.tunisia.network.RestRemoteApi;
+import com.chicflow.tunisia.repository.PhotoRepository;
 import com.chicflow.tunisia.utils.SessionManager;
 
 import java.util.List;
@@ -60,6 +63,7 @@ public class SyncManager {
     private final PurchaseDao purchaseDao;
     private final BrandDao brandDao;
     private final RemoteApi remote;
+    private final PhotoSync photoSync;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -95,6 +99,8 @@ public class SyncManager {
         this.purchaseDao = new PurchaseDao(database);
         this.brandDao = new BrandDao(database);
         this.remote = new RestRemoteApi(ApiClient.getInstance(app).asTransport());
+        this.photoSync = new PhotoSync(dao, PhotoRepository.getInstance().getDao(),
+                new HttpPhotoApi(ApiConfig.BASE_URL, session::getToken));
     }
 
     // ================================================================= starting a sync
@@ -115,7 +121,8 @@ public class SyncManager {
         state = STATE_SYNCING;
         notifyListeners();
         try {
-            SyncResult result = new SyncEngine(dao, outfitDao, planDao, budgetDao, purchaseDao, brandDao, remote).sync(session.getUserId());
+            SyncResult result = new SyncEngine(dao, outfitDao, planDao, budgetDao, purchaseDao, brandDao, remote)
+                    .withPhotos(photoSync).sync(session.getUserId());
             if (result.authExpired) {
                 authExpired = true;
                 state = STATE_IDLE;
@@ -189,7 +196,8 @@ public class SyncManager {
         }
         int userId = session.getUserId();
         int pending = dao.countPending(userId) + outfitDao.countPending(userId) + planDao.countPending(userId)
-                + budgetDao.countPending(userId) + purchaseDao.countPending(userId);
+                + budgetDao.countPending(userId) + purchaseDao.countPending(userId)
+                + PhotoRepository.getInstance().countPending();
         String waiting = context.getResources().getQuantityString(R.plurals.sync_waiting, pending, pending);
 
         if (state == STATE_OFFLINE) {

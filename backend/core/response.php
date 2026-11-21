@@ -25,10 +25,11 @@ function json_success($data = [], int $status = 200): void
     exit;
 }
 
-function json_error(string $message, int $status = 400): void
+/** $extra = more fields next to "message" (for example retry_after), for answers the app must react to. */
+function json_error(string $message, int $status = 400, array $extra = []): void
 {
     http_response_code($status);
-    echo json_encode(['success' => false, 'message' => $message], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+    echo json_encode(['success' => false, 'message' => $message] + $extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
     exit;
 }
 

@@ -15,7 +15,8 @@ function config(): array
 {
     static $cfg = null;
     if ($cfg === null) {
-        $file = __DIR__ . '/../config/config.php';
+        // CHICFLOW_CONFIG lets the automatic tests start a second server with its own settings
+        $file = getenv('CHICFLOW_CONFIG') ?: __DIR__ . '/../config/config.php';
         if (!is_file($file)) {
             json_error('Server not configured: backend/config/config.php is missing.', 500);
         }
@@ -28,6 +29,9 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/validate.php';
 require_once __DIR__ . '/models.php';
+require_once __DIR__ . '/mailer.php';
+require_once __DIR__ . '/ratelimit.php';
+require_once __DIR__ . '/otp.php';
 
 send_json_headers();
 

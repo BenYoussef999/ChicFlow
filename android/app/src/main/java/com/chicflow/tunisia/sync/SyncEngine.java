@@ -11,6 +11,7 @@ import com.chicflow.tunisia.network.ApiException;
  *    4. the monthly budgets (push, then pull)
  *    5. the purchases (push, then pull)
  *    6. the Local Style catalog (pull only: only an administrator changes it)
+ *    7. the photos of the clothes (needs the clothes to be synchronised first)
  *
  * Rules worth knowing:
  *  - If the connection fails, the sync stops and every change stays pending. Nothing is lost.
@@ -28,6 +29,7 @@ public class SyncEngine {
     private final BudgetSync budgets;
     private final PurchaseSync purchases;
     private final BrandSync brands;
+    private PhotoSync photos;                 // optional: the photos of the clothes (null = not synchronised)
 
     public SyncEngine(LocalStore itemStore, OutfitStore outfitStore, PlanStore planStore,
                       BudgetStore budgetStore, PurchaseStore purchaseStore, BrandStore brandStore, RemoteApi remote) {
@@ -37,6 +39,12 @@ public class SyncEngine {
         this.budgets = new BudgetSync(budgetStore, remote);
         this.purchases = new PurchaseSync(purchaseStore, remote);
         this.brands = new BrandSync(brandStore, remote);
+    }
+
+    /** Adds the photo synchronisation (runs last, after the clothes it needs). */
+    public SyncEngine withPhotos(PhotoSync photoSync) {
+        this.photos = photoSync;
+        return this;
     }
 
     public SyncResult sync(int userId) {
@@ -58,6 +66,8 @@ public class SyncEngine {
             purchases.pull(userId, result);
 
             brands.pull(result);
+
+            if (photos != null) photos.sync(userId);
 
             result.completed = true;
         } catch (ApiException e) {

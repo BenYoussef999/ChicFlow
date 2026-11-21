@@ -65,10 +65,49 @@ function uuid(): string
     return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($d), 4));
 }
 
+/** A connection to the database (the same one the API uses), or null when config.php cannot be read from here. */
+function test_pdo(): ?PDO
+{
+    static $pdo = false;
+    if ($pdo === false) {
+        $pdo = null;
+        try {
+            $cfg = require __DIR__ . '/../config/config.php';
+            $pdo = new PDO(
+                'mysql:host=' . $cfg['db']['host'] . ';dbname=' . $cfg['db']['name'] . ';charset=utf8mb4',
+                $cfg['db']['user'], $cfg['db']['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+            );
+        } catch (Throwable $e) {
+            $pdo = null;
+        }
+    }
+    return $pdo;
+}
+
+/**
+ * When the server demands the emailed code, the test cannot read the mailbox: it confirms the email directly
+ * in the database (the code flow itself is tested by otp_test.php), then logs in normally.
+ */
+function register_and_login_after_verification(string $email): array
+{
+    $pdo = test_pdo();
+    if ($pdo === null) {
+        echo "The server requires email verification and this test cannot reach the database to confirm its test users.\n"
+           . "Make backend/config/config.php readable from here, or set 'require_email_verification' => false while testing.\n";
+        exit(2);
+    }
+    $pdo->prepare('UPDATE users SET email_verified_at = NOW() WHERE email = ?')->execute([$email]);
+    return call('POST', 'auth/login.php', ['email' => $email, 'password' => 'secret123']);
+}
+
 function register(string $name): array
 {
     $email = 'test_' . bin2hex(random_bytes(4)) . '@example.com';
     [$s, $r] = call('POST', 'auth/register.php', ['name' => $name, 'email' => $email, 'password' => 'secret123']);
+    if ($s === 201 && ($r['data']['verification_required'] ?? false) === true) {
+        [$s, $r] = register_and_login_after_verification($email);
+        $s = $s === 200 ? 201 : $s;
+    }
     if ($s !== 201) {
         echo "Cannot register a test user (HTTP $s). Is the API reachable and the database migrated?\n";
         print_r($r);
@@ -87,6 +126,11 @@ function addItem(string $token, string $name, string $category, string $color, $
 
 // ---------------------------------------------------------------------
 section('Server');
+// The tests register many users from one IP: start with an empty limit counter (never run these tests on a live server)
+if ($clearPdo = test_pdo()) {
+    $clearPdo->exec('DELETE FROM rate_events');
+}
+
 [$s, $r] = call('GET', 'ping.php');
 check($s === 200 && ($r['data']['schema_ok'] ?? false) === true,
     'ping: schema_ok = true' . (($r['data']['migrated'] ?? true) ? '' : '  (run database/migrations/002_add_client_uuid.sql!)'));
@@ -426,24 +470,20 @@ check($s === 403, 'normal user cannot delete a brand -> 403');
 // in MySQL (needs backend/config/config.php, i.e. a test run on the same PC as the database).
 // The test brands are named "ZZ Test ..." and are ALWAYS removed again: the real catalog is never touched.
 [$tokenAdmin, $emailAdmin] = register('Admin Test');
-$pdo = null;
-try {
-    $cfg = require __DIR__ . '/../config/config.php';
-    $pdo = new PDO(
-        'mysql:host=' . $cfg['db']['host'] . ';dbname=' . $cfg['db']['name'] . ';charset=utf8mb4',
-        $cfg['db']['user'], $cfg['db']['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-    );
-} catch (Throwable $e) {
-    $pdo = null;
-}
+$pdo = test_pdo();
 if ($pdo === null) {
     echo "  SKIP  admin brand checks (backend/config/config.php not readable from here)\n";
 } else {
     register_shutdown_function(function () use ($pdo) {
         $pdo->exec("DELETE FROM brands WHERE name LIKE 'ZZ Test%'");
     });
-    [$s, $r] = call('POST', 'auth/register.php', ['name' => 'Sneaky', 'email' => 'test_' . bin2hex(random_bytes(4)) . '@example.com',
+    $sneakyEmail = 'test_' . bin2hex(random_bytes(4)) . '@example.com';
+    [$s, $r] = call('POST', 'auth/register.php', ['name' => 'Sneaky', 'email' => $sneakyEmail,
         'password' => 'secret123', 'role' => 'admin']);
+    if ($s === 201 && ($r['data']['verification_required'] ?? false) === true) {
+        [$s, $r] = register_and_login_after_verification($sneakyEmail);
+        $s = $s === 200 ? 201 : $s;
+    }
     check($s === 201 && $r['data']['user']['role'] === 'user', 'registering with "role":"admin" in the body still gives a normal user');
 
     $pdo->prepare("UPDATE users SET role = 'admin' WHERE email = ?")->execute([strtolower($emailAdmin)]);

@@ -124,7 +124,14 @@
     <string name="btn_saved">Saved</string>
     <string name="toast_outfit_saved">Outfit saved to favorites</string>
     <string name="outfit_need_items">Add at least one shirt and one pair of trousers to your wardrobe first.</string>
-    <string name="outfit_rules_note">These suggestions come from simple style rules, not AI. The real AI assistant is connected in a later stage.</string>
+    <string name="outfit_rules_note">With a connection, the suggestion comes from the AI assistant and is labeled AI suggestion. Offline, or if the AI is unavailable, a simple rule-based suggestion is shown and labeled as such.</string>
+    <string name="ai_asking">Asking the AI assistant…</string>
+    <string name="ai_note_not_synced">Your clothes are not synced to the server yet, so the AI cannot see them. Showing a rule-based suggestion instead.</string>
+    <string name="ai_note_offline">No connection to the server. Showing a rule-based suggestion instead.</string>
+    <string name="ai_note_not_configured">The AI assistant is not set up on the server yet. Showing a rule-based suggestion instead.</string>
+    <string name="ai_note_busy">%1$s Showing a rule-based suggestion instead.</string>
+    <string name="ai_note_error">The AI assistant is not available right now. Showing a rule-based suggestion instead.</string>
+    <string name="ai_note_bad_answer">The AI gave a suggestion the app could not use. Showing a rule-based suggestion instead.</string>
     <string name="btn_challenge">60-second challenge</string>
     <string name="btn_saved_outfits">Saved outfits</string>
 
@@ -178,6 +185,8 @@
     <string name="err_purchase_desc">Enter a short description</string>
     <string name="dialog_delete_purchase_title">Delete this purchase?</string>
     <string name="toast_purchase_added">Purchase recorded</string>
+    <string name="purchase_add_to_wardrobe">Also add it to my wardrobe</string>
+    <string name="toast_purchase_added_wardrobe">Purchase recorded and added to your wardrobe</string>
     <string name="toast_budget_saved">Budget saved</string>
     <string name="toast_purchase_deleted">Purchase deleted</string>
 
@@ -251,4 +260,47 @@
     <!-- Wardrobe: empty state -->
     <string name="empty_wardrobe_first">Your wardrobe is empty.\nAdd your first piece with + or load some examples.</string>
     <string name="btn_add_samples">Add sample items</string>
+
+    <!-- Email verification (OTP) -->
+    <string name="verify_title">Check your email</string>
+    <string name="verify_info">We sent a 6-digit code to %1$s. Enter it below to activate your account.</string>
+    <string name="verify_not_sent">We could not send the email. Wait for the countdown, then tap Resend code.</string>
+    <string name="hint_code">6-digit code</string>
+    <string name="btn_verify">Verify</string>
+    <string name="btn_resend">Resend code</string>
+    <string name="verify_resend_in">Resend code in %1$d s</string>
+    <string name="verify_resent">A new code was sent.</string>
+    <string name="err_code">Enter the 6-digit code</string>
+    <string name="verify_wrong_email">Wrong email? Register again</string>
+
+    <!-- Forgot password -->
+    <string name="link_forgot_password">Forgot password?</string>
+    <string name="forgot_title">Reset your password</string>
+    <string name="forgot_info_email">Enter your account email. If it is registered, we send you a 6-digit code.</string>
+    <string name="forgot_info_code">If %1$s is registered, a 6-digit code is on its way. Enter it below with your new password.</string>
+    <string name="btn_send_code">Send code</string>
+    <string name="hint_new_password">New password</string>
+    <string name="hint_confirm_new_password">Confirm new password</string>
+    <string name="btn_reset_password">Change password</string>
+    <string name="forgot_other_email">Wrong email? Use another one</string>
+    <string name="forgot_done">Password changed. Log in with your new password.</string>
+
+    <!-- Photos -->
+    <string name="photo_take">Take photo</string>
+    <string name="photo_choose">Gallery</string>
+    <string name="photo_remove">Remove photo</string>
+    <string name="photo_error">This picture could not be used. Try another one.</string>
+    <string name="photo_no_camera">No camera app was found on this phone.</string>
+    <string name="cd_item_photo">Photo of the item</string>
+
+    <!-- Outfit reminders -->
+    <string name="reminder_section">Outfit reminders</string>
+    <string name="reminder_switch">Remind me of tomorrow\'s outfit</string>
+    <string name="reminder_hint">A notification every evening with the outfit you planned for the next day. Days with nothing planned stay silent.</string>
+    <string name="reminder_time_button">Reminder time: %1$s</string>
+    <string name="reminder_time_title">Reminder time</string>
+    <string name="reminder_permission_denied">Notifications are blocked. Allow them for ChicFlow in your phone settings to get reminders.</string>
+    <string name="reminder_title">Tomorrow (%1$s): your outfit</string>
+    <string name="reminder_channel">Outfit reminders</string>
+    <string name="reminder_channel_description">The outfit planned for the next day</string>
 </resources>

@@ -25,8 +25,12 @@ HTTP 200 instead of creating a duplicate. This lets the app re-send a pending ch
 ## Auth
 | Endpoint | Method | Body | Answer |
 |---|---|---|---|
-| `auth/register.php` | POST | `name, email, password, style_preference?` | 201 `token, expires_at, user` |
-| `auth/login.php` | POST | `email, password` | `token, expires_at, user` |
+| `auth/register.php` | POST | `name, email, password, style_preference?` | With email verification ON (default): 201 `verification_required:true, email, email_sent, retry_after, expires_in_minutes` and **no token**. OFF: 201 `token, expires_at, user`. 409 if the email is already registered and verified. Registering again with an unverified email replaces the name and password and sends a new code. |
+| `auth/verify_email.php` | POST | `email, code` (6 digits) | 200 `token, expires_at, user` (the account is now verified and logged in). 422 for a wrong, expired or locked code. |
+| `auth/forgot_password.php` | POST | `email` | 200 `sent, retry_after, expires_in_minutes` **always the same**, whether or not the email exists, is verified, or was asked too soon (the API never reveals which emails exist). A reset code is emailed only to a registered, verified account. 429 when one IP asks too often. |
+| `auth/reset_password.php` | POST | `email, code` (6 digits), `new_password` (8-72) | 200 `reset: true` (NO token: the user logs in again; every old token of the account is deleted). 422 for a wrong, expired, locked or unknown-email code; a registration code does not work here. |
+| `auth/resend_otp.php` | POST | `email` | 200 `sent, retry_after` (also for unknown or verified emails: the API never reveals which emails exist). 429 `retry_after` when asked too often. 502 when the email could not be sent. |
+| `auth/login.php` | POST | `email, password` | `token, expires_at, user`. **403** (with `verification_required:true, email, retry_after`) = right password but the email is not verified yet: a new code is emailed. |
 | `auth/logout.php` | POST | – | `message` |
 | `auth/profile.php` | GET | – | `user` |
 | `auth/profile.php` | POST | `name?, style_preference?` | `user` |
@@ -42,7 +46,13 @@ Item = `{id, client_uuid, name, category, color, price, photo_url, date_added, u
 | `clothes/list.php` | GET | `search, category, color, sort` | `items[]` |
 | `clothes/create.php` | POST | `name, category, color, price?, date_added?, client_uuid?` | 201 `item` (200 if client_uuid existed) |
 | `clothes/update.php` | POST | `id` + any of `name, category, color, price, date_added` | `item` |
-| `clothes/delete.php` | POST | `id` | `deleted` |
+| `clothes/delete.php` | POST | `id` | `deleted` (the item's photo file is deleted too) |
+| `clothes/photo.php` | GET | `?id=<item id>` | the JPEG itself (not JSON), only for the owner. 404 when there is no photo or the item is not yours. `ETag` / 304 supported. |
+| `clothes/photo.php` | POST | multipart: `id`, `photo` (JPEG, PNG or WebP, 5 MB at most) | `photo_url` (opaque, changes with every new picture). The picture is decoded and saved again as a JPEG of at most 1024 px; the previous photo is deleted. 413 too large, 422 not a picture, 429 too many uploads (60 per hour). |
+| `clothes/photo_delete.php` | POST | `id` | `deleted` (also when the item had no photo) |
+
+Photos are **private**: files live in `backend/uploads/photos/<user id>/` under random names, `uploads/.htaccess` blocks direct access,
+and `photo_url` in the item JSON is only an opaque version value (null = no photo), never a path.
 
 * `category`: shirt, trousers, jacket, shoes, accessory, other
 * `color`: Black, White, Grey, Beige, Brown, Navy, Blue, Green, Red, Burgundy, Pink, Yellow
@@ -100,6 +110,17 @@ Brand = `{id, name, category, price_range, website_url}`
 
 `website_url` is cleaned (`example.tn` -> `https://example.tn`); `javascript:`, `ftp:`, `localhost`, malformed or
 over-255-character addresses are rejected with 422. The catalog starts empty: only real brands should be added.
+
+## Limits (429)
+When a limit is reached (see `README.md`, "Limits") the answer is HTTP **429** `{success:false, message, retry_after}` (seconds).
+Applies to `auth/login.php` (failed attempts), `auth/register.php`, `auth/verify_email.php`, `auth/resend_otp.php`, `auth/forgot_password.php`, `auth/reset_password.php`, `clothes/photo.php` (upload) and `ai/suggest.php`.
+
+## AI outfit assistant
+The server reads the user's clothes and style itself, calls Gemini with its own secret key, and checks the answer.
+
+| Endpoint | Method | Who | Body | Answer |
+|---|---|---|---|---|
+| `ai/suggest.php` | POST | any logged-in user | `occasion` (university, work, casual, event) | `suggestion` = `{name, occasion, item_ids[], explanation, source:"ai"}`. Nothing is saved: the app saves it with `outfits/create.php`. Errors: 422 (bad occasion / fewer than 2 clothes), 503 (no API key on the server), 429 (AI busy), 502 (AI failed or its answer was refused) |
 
 ## Sync
 `sync/pull.php` (GET) returns everything the user owns in one call:

@@ -63,14 +63,19 @@ public class ApiClient {
     // ================================================================= for screens (callbacks)
 
     public void get(String endpoint, Callback callback) {
-        send(Request.Method.GET, endpoint, null, callback);
+        send(Request.Method.GET, endpoint, null, 15000, callback);
     }
 
     public void post(String endpoint, JSONObject body, Callback callback) {
-        send(Request.Method.POST, endpoint, body, callback);
+        send(Request.Method.POST, endpoint, body, 15000, callback);
     }
 
-    private void send(int method, String endpoint, JSONObject body, final Callback callback) {
+    /** Same as post(), with a longer wait: for calls where the SERVER itself waits for another service (the AI). */
+    public void post(String endpoint, JSONObject body, int timeoutMs, Callback callback) {
+        send(Request.Method.POST, endpoint, body, timeoutMs, callback);
+    }
+
+    private void send(int method, String endpoint, JSONObject body, int timeoutMs, final Callback callback) {
         String url = ApiConfig.BASE_URL + endpoint;
 
         JsonObjectRequest request = new JsonObjectRequest(method, url, body,
@@ -92,8 +97,8 @@ public class ApiClient {
             }
         };
 
-        // 15 s timeout, NO automatic retry (a retried POST could create duplicates)
-        request.setRetryPolicy(new DefaultRetryPolicy(15000, 0, 1f));
+        // NO automatic retry (a retried POST could create duplicates)
+        request.setRetryPolicy(new DefaultRetryPolicy(timeoutMs, 0, 1f));
         queue.add(request);
     }
 

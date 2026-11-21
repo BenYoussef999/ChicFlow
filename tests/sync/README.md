@@ -23,7 +23,10 @@ synchronising SQLite (phone) with MySQL (server).
 Expected end of the output:
 ```
 ALL 155 SQL CHECKS PASSED
-ALL 198 SYNC CHECKS PASSED
+ALL 203 SYNC CHECKS PASSED
+ALL 29 AI CLIENT CHECKS PASSED
+ALL 12 OTP CLIENT CHECKS PASSED
+ALL 9 PURCHASE-TO-ITEM CHECKS PASSED
 ```
 
 ## MySQL password for the legacy-row check

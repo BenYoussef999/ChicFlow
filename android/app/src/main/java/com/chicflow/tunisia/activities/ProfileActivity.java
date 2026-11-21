@@ -1,22 +1,32 @@
 package com.chicflow.tunisia.activities;
 
+import android.Manifest;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.network.ApiClient;
 import com.chicflow.tunisia.network.ApiConfig;
+import com.chicflow.tunisia.reminders.OutfitNotifier;
+import com.chicflow.tunisia.reminders.ReminderScheduler;
+import com.chicflow.tunisia.reminders.ReminderSettings;
 import com.chicflow.tunisia.utils.SessionManager;
 import com.chicflow.tunisia.utils.Validators;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.progressindicator.CircularProgressIndicator;
+import com.google.android.material.timepicker.MaterialTimePicker;
+import com.google.android.material.timepicker.TimeFormat;
 import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
@@ -69,7 +79,83 @@ public class ProfileActivity extends AppCompatActivity {
         actStyle.setText(noPreferenceLabel, false);
 
         btnSave.setOnClickListener(v -> save());
+        setupReminders();
         loadProfile();
+    }
+
+    // ------------------------------------------------------------------ outfit reminders
+
+    private ReminderSettings reminders;
+    private MaterialSwitch switchReminder;
+    private MaterialButton btnReminderTime;
+    private boolean updatingSwitch = false;
+
+    private final ActivityResultLauncher<String> notificationPermission = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) {
+                    turnRemindersOn();
+                } else {
+                    setSwitch(false);
+                    Toast.makeText(this, R.string.reminder_permission_denied, Toast.LENGTH_LONG).show();
+                }
+            });
+
+    private void setupReminders() {
+        reminders = new ReminderSettings(this);
+        switchReminder = findViewById(R.id.switchReminder);
+        btnReminderTime = findViewById(R.id.btnReminderTime);
+        ((TextView) findViewById(R.id.tvReminderHint)).setText(R.string.reminder_hint);
+
+        // switched on in the app, but blocked in the phone settings since: show it as off
+        setSwitch(reminders.isEnabled() && OutfitNotifier.canNotify(this));
+        showReminderTime();
+
+        switchReminder.setOnCheckedChangeListener((button, checked) -> {
+            if (updatingSwitch) return;
+            if (!checked) {
+                reminders.setEnabled(false);
+                ReminderScheduler.cancel(this);
+            } else if (Build.VERSION.SDK_INT >= 33 && !OutfitNotifier.canNotify(this)
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS);     // the phone asks the user
+            } else if (!OutfitNotifier.canNotify(this)) {
+                setSwitch(false);                                                         // blocked in the phone settings
+                Toast.makeText(this, R.string.reminder_permission_denied, Toast.LENGTH_LONG).show();
+            } else {
+                turnRemindersOn();
+            }
+        });
+        btnReminderTime.setOnClickListener(v -> {
+            MaterialTimePicker picker = new MaterialTimePicker.Builder()
+                    .setTimeFormat(TimeFormat.CLOCK_24H)
+                    .setHour(reminders.getHour())
+                    .setMinute(reminders.getMinute())
+                    .setTitleText(R.string.reminder_time_title)
+                    .build();
+            picker.addOnPositiveButtonClickListener(view -> {
+                reminders.setTime(picker.getHour(), picker.getMinute());
+                showReminderTime();
+                ReminderScheduler.schedule(this);          // moves the alarm (or does nothing when reminders are off)
+            });
+            picker.show(getSupportFragmentManager(), "reminderTime");
+        });
+    }
+
+    private void turnRemindersOn() {
+        reminders.setEnabled(true);
+        setSwitch(true);
+        ReminderScheduler.schedule(this);
+    }
+
+    private void setSwitch(boolean on) {
+        updatingSwitch = true;
+        switchReminder.setChecked(on);
+        updatingSwitch = false;
+    }
+
+    private void showReminderTime() {
+        btnReminderTime.setText(getString(R.string.reminder_time_button,
+                String.format(Locale.US, "%02d:%02d", reminders.getHour(), reminders.getMinute())));
     }
 
     private void loadProfile() {

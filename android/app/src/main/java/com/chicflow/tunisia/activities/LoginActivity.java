@@ -45,6 +45,12 @@ public class LoginActivity extends AppCompatActivity {
         btnLogin.setOnClickListener(v -> attemptLogin());
         findViewById(R.id.tvGoRegister).setOnClickListener(v ->
                 startActivity(new Intent(this, RegisterActivity.class)));
+        findViewById(R.id.tvForgot).setOnClickListener(v -> {
+            Intent forgot = new Intent(this, ForgotPasswordActivity.class);
+            String typed = String.valueOf(etEmail.getText()).trim();
+            if (Validators.isValidEmail(typed)) forgot.putExtra(ForgotPasswordActivity.EXTRA_EMAIL, typed);   // saves typing it again
+            startActivity(forgot);
+        });
 
         // "Done" key on the keyboard also logs in
         etPassword.setOnEditorActionListener((v, actionId, event) -> {
@@ -96,6 +102,13 @@ public class LoginActivity extends AppCompatActivity {
             @Override
             public void onError(String message, int httpStatus) {
                 setLoading(false);
+                // 403 on login ALWAYS means: right password, but the email was never confirmed with its code
+                if (httpStatus == 403) {
+                    Intent verify = new Intent(LoginActivity.this, VerifyEmailActivity.class);
+                    verify.putExtra(VerifyEmailActivity.EXTRA_EMAIL, email);
+                    startActivity(verify);
+                    return;
+                }
                 tvError.setText(message);
                 tvError.setVisibility(View.VISIBLE);
             }

@@ -4,6 +4,8 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -19,6 +21,9 @@ import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.adapters.PurchaseAdapter;
 import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.repository.BudgetRepository;
+import com.chicflow.tunisia.repository.WardrobeRepository;
+import com.chicflow.tunisia.utils.ClothingOptions;
+import com.chicflow.tunisia.utils.PurchaseToItem;
 import com.chicflow.tunisia.sync.SyncManager;
 import com.chicflow.tunisia.utils.BudgetMath;
 import com.chicflow.tunisia.utils.Format;
@@ -26,6 +31,7 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
+import com.google.android.material.textfield.MaterialAutoCompleteTextView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
@@ -203,6 +209,20 @@ public class BudgetFragment extends Fragment implements SyncManager.Listener {
         TextInputEditText etAmount = view.findViewById(R.id.etPurchaseAmount);
         TextInputEditText etDate = view.findViewById(R.id.etPurchaseDate);
 
+        // "Also add it to my wardrobe": a wardrobe item needs a category and a color
+        CheckBox cbWardrobe = view.findViewById(R.id.cbAddToWardrobe);
+        View layoutWardrobe = view.findViewById(R.id.layoutWardrobeFields);
+        TextInputLayout tilCategory = view.findViewById(R.id.tilPurchaseCategory);
+        TextInputLayout tilColor = view.findViewById(R.id.tilPurchaseColor);
+        MaterialAutoCompleteTextView actCategory = view.findViewById(R.id.actPurchaseCategory);
+        MaterialAutoCompleteTextView actColor = view.findViewById(R.id.actPurchaseColor);
+        actCategory.setAdapter(new ArrayAdapter<>(requireContext(),
+                android.R.layout.simple_dropdown_item_1line, ClothingOptions.CATEGORY_LABELS));
+        actColor.setAdapter(new ArrayAdapter<>(requireContext(),
+                android.R.layout.simple_dropdown_item_1line, ClothingOptions.COLOR_NAMES));
+        cbWardrobe.setOnCheckedChangeListener((button, checked) ->
+                layoutWardrobe.setVisibility(checked ? View.VISIBLE : View.GONE));
+
         final String[] date = {defaultPurchaseDate()};
         etDate.setText(date[0]);
         etDate.setOnClickListener(v -> pickDate(date[0], picked -> {
@@ -221,8 +241,13 @@ public class BudgetFragment extends Fragment implements SyncManager.Listener {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             tilDesc.setError(null);
             tilAmount.setError(null);
+            tilCategory.setError(null);
+            tilColor.setError(null);
 
             String description = String.valueOf(etDesc.getText()).trim();
+            boolean toWardrobe = cbWardrobe.isChecked();
+            String categoryKey = ClothingOptions.categoryKeyForLabel(String.valueOf(actCategory.getText()).trim());
+            String color = String.valueOf(actColor.getText()).trim();
             Double amount = parseAmount(String.valueOf(etAmount.getText()));
 
             boolean valid = true;
@@ -234,11 +259,26 @@ public class BudgetFragment extends Fragment implements SyncManager.Listener {
                 tilAmount.setError(getString(R.string.err_budget));
                 valid = false;
             }
+            if (toWardrobe && categoryKey == null) {
+                tilCategory.setError(getString(R.string.err_category));
+                valid = false;
+            }
+            if (toWardrobe && !ClothingOptions.isValidColor(color)) {
+                tilColor.setError(getString(R.string.err_color));
+                valid = false;
+            }
             if (!valid) return;
 
             repo.addPurchase(new Purchase(0, description, amount, date[0]));
+            if (toWardrobe) {
+                // The wardrobe saves it locally and syncs it like any item the user adds by hand
+                WardrobeRepository.getInstance().add(
+                        PurchaseToItem.toWardrobeItem(description, amount, date[0], categoryKey, color));
+            }
             dialog.dismiss();
-            Toast.makeText(requireContext(), R.string.toast_purchase_added, Toast.LENGTH_SHORT).show();
+            Toast.makeText(requireContext(),
+                    toWardrobe ? R.string.toast_purchase_added_wardrobe : R.string.toast_purchase_added,
+                    Toast.LENGTH_SHORT).show();
 
             // Show the month of the new purchase (the date picker may have chosen another month)
             cal.set(Calendar.DAY_OF_MONTH, 1);

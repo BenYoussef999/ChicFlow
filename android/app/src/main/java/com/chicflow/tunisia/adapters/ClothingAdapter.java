@@ -12,10 +12,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.chicflow.tunisia.R;
 import com.chicflow.tunisia.models.ClothingItem;
+import com.chicflow.tunisia.repository.PhotoRepository;
 import com.chicflow.tunisia.utils.ClothingOptions;
 import com.chicflow.tunisia.utils.Format;
+import com.chicflow.tunisia.utils.PhotoLoader;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -65,6 +68,16 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
 
         holder.swatch.setBackgroundColor(ClothingOptions.colorInt(item.getColor()));
         holder.tvEmoji.setImageResource(ClothingOptions.categoryIcon(item.getCategory()));
+        File photo = PhotoRepository.getInstance().getFile(item.getId());
+        if (photo != null) {                                  // the picture replaces the colour + icon
+            holder.tvEmoji.setVisibility(View.GONE);
+            holder.ivPhoto.setVisibility(View.VISIBLE);
+            PhotoLoader.load(holder.ivPhoto, photo, 360);
+        } else {
+            PhotoLoader.clear(holder.ivPhoto);
+            holder.ivPhoto.setVisibility(View.GONE);
+            holder.tvEmoji.setVisibility(View.VISIBLE);
+        }
         holder.tvName.setText(item.getName());
         holder.tvMeta.setText(ClothingOptions.categoryLabel(item.getCategory())
                 + " \u00B7 " + item.getColor());
@@ -86,7 +99,7 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
     static class ViewHolder extends RecyclerView.ViewHolder {
         final MaterialCardView card;
         final View swatch;
-        final ImageView tvEmoji;
+        final ImageView tvEmoji, ivPhoto;
         final TextView tvName, tvMeta, tvPrice, tvCheck;
 
         ViewHolder(@NonNull View itemView) {
@@ -94,6 +107,7 @@ public class ClothingAdapter extends RecyclerView.Adapter<ClothingAdapter.ViewHo
             card = (MaterialCardView) itemView;
             swatch = itemView.findViewById(R.id.swatch);
             tvEmoji = itemView.findViewById(R.id.tvEmoji);
+            ivPhoto = itemView.findViewById(R.id.ivPhoto);
             tvName = itemView.findViewById(R.id.tvName);
             tvMeta = itemView.findViewById(R.id.tvMeta);
             tvPrice = itemView.findViewById(R.id.tvPrice);

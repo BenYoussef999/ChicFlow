@@ -18,7 +18,7 @@ function item_json(array $r): array
         'category'    => $r['category'],
         'color'       => $r['color'],
         'price'       => (float)$r['price'],
-        'photo_url'   => $r['photo_url'],
+        'photo_url'   => $r['photo_url'] === null || $r['photo_url'] === '' ? null : substr(hash('sha256', (string)$r['photo_url']), 0, 16),   // opaque: the file path is never shown
         'date_added'  => $r['date_added'],
         'updated_at'  => $r['updated_at'],
     ];

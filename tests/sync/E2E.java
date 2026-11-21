@@ -7,6 +7,7 @@ import com.chicflow.tunisia.models.Purchase;
 import com.chicflow.tunisia.network.*;
 import com.chicflow.tunisia.sync.*;
 import com.chicflow.tunisia.utils.BudgetMath;
+import com.chicflow.tunisia.utils.PurchaseToItem;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -581,6 +582,18 @@ public class E2E {
         JSONObject body = new JSONObject();
         body.put("name", label); body.put("email", label.toLowerCase().replace(' ', '_') + "_" + System.nanoTime() + "@example.com"); body.put("password", "secret123");
         JSONObject data = new HttpTransport(null).post("auth/register.php", body);
+        if (data.optBoolean("verification_required")) {
+            // The server demands the emailed code. The test confirms the email in the database (the code flow itself
+            // is tested by backend/tests/otp_test.php), then logs in normally.
+            String email = body.getString("email");
+            if (!mysql("UPDATE users SET email_verified_at = NOW() WHERE email = '" + email + "'")) {
+                throw new IllegalStateException("The server requires email verification and the mysql command cannot confirm the test user. "
+                        + "Run  export MYSQL_PWD=yourpassword  first, or set 'require_email_verification' => false in config.php while testing.");
+            }
+            JSONObject login = new JSONObject();
+            login.put("email", email); login.put("password", "secret123");
+            data = new HttpTransport(null).post("auth/login.php", login);
+        }
         return new User(data.getJSONObject("user").getInt("id"), data.getString("token"));
     }
 
@@ -666,6 +679,8 @@ public class E2E {
         for (Outfit o : u.serverOutfits()) if (uuid.equals(o.getClientUuid())) n++;
         return n;
     }
+
+    static String repeat(String s, int n) { StringBuilder b = new StringBuilder(); for (int i = 0; i < n; i++) b.append(s); return b.toString(); }
 
     // ------------------------------------------------------------------ helpers for budgets and purchases
     static JSONObject summary(User u, String month) throws ApiException {
@@ -761,6 +776,8 @@ public class E2E {
     public static void main(String[] args) throws Exception {
         BASE = args[0].endsWith("/") ? args[0] : args[0] + "/";
 
+        // This test registers many users from one IP: start with an empty limit counter (never run it on a live server)
+        mysql("DELETE FROM rate_events");
         User alice = register("Alice Sync");
         User bob = register("Bob Sync");
 
@@ -1250,6 +1267,7 @@ public class E2E {
         // =============================================================================================
         //                                   INCREMENT 3: BUDGET AND PURCHASES
         // =============================================================================================
+        mysql("DELETE FROM rate_events");
         User erin = register("Erin Budget");
         User frank = register("Frank Budget");
 
@@ -1462,6 +1480,7 @@ public class E2E {
         //                                   INCREMENT 4: LOCAL STYLE CATALOG
         // =============================================================================================
         section("41. Local Style catalog: the phone keeps a copy of the server's brands");
+        mysql("DELETE FROM rate_events");
         mysql("DELETE FROM brands WHERE name LIKE 'ZZ Sync%'");           // leftovers of an interrupted run
         User ines = register("Ines Admin");
         User hana = register("Hana Reader");
@@ -1538,6 +1557,29 @@ public class E2E {
                 mysql("DELETE FROM brands WHERE name LIKE 'ZZ Sync%'");
             }
         }
+
+        // =============================================================================================
+        //                       "ALSO ADD IT TO MY WARDROBE" (a purchase that creates an item)
+        // =============================================================================================
+        section("42. A purchase that also goes into the wardrobe");
+        User lena = register("Lena Shopper");
+        Phone lp = new Phone();
+        String longText = "Veste en cuir \u2013 \u00e9dition limit\u00e9e \uD83D\uDC57  \n " + repeat("x", 120);          // 150+ characters, accents, emoji, line break
+        ClothingItem made = PurchaseToItem.toWardrobeItem(longText, 129.9, "2026-10-14", "jacket", "Black");
+        int madeId = lp.add(lena.id, made.getName(), made.getCategory(), made.getColor(), made.getPrice(), made.getDateAdded());
+        lp.setBudget(lena.id, "2026-10", 400);
+        int madePurchase = lp.addPurchase(lena.id, "Leather jacket", 129.9, "2026-10-14");
+        r = sync(lp, lena);
+        check(r.completed && r.failed == 0 && r.pushed == 3, "the item, the purchase and the budget all reach the server (nothing refused)");
+        List<ClothingItem> lenaItems = lena.api.pullItems();
+        ClothingItem madeOnServer = lenaItems.size() == 1 ? lenaItems.get(0) : null;
+        check(madeOnServer != null && madeOnServer.getName().equals(made.getName()) && madeOnServer.getCategory().equals("jacket") && madeOnServer.getColor().equals("Black")
+                && madeOnServer.getPrice() == 129.9 && madeOnServer.getDateAdded().equals("2026-10-14"), "the server holds the item exactly as built from the purchase (name cut to 100, price, date)");
+        check(made.getName().codePointCount(0, made.getName().length()) <= 100 && made.getName().indexOf('\n') < 0, "the name respects the server's limit");
+        check(lp.purchaseRaw(madePurchase).getRemoteId() > 0 && summaryMatches(lp, lena, "2026-10"), "the purchase counts in the budget as usual (129.9 of 400)");
+        Phone lp2 = new Phone();
+        sync(lp2, lena);
+        check(lp2.byName(lena.id, made.getName()) != null && lp2.purchaseByDescription(lena.id, "Leather jacket") != null, "a second device gets BOTH the item and the purchase");
 
         System.out.println("\n" + (failed == 0 ? "ALL " + passed + " SYNC CHECKS PASSED" : failed + " FAILED, " + passed + " passed"));
         System.exit(failed == 0 ? 0 : 1);

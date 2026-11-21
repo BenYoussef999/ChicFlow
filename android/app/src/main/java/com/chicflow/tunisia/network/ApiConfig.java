@@ -12,7 +12,7 @@ package com.chicflow.tunisia.network;
  */
 public class ApiConfig {
 
-    public static final String BASE_URL = "http://10.0.2.2:8000/api/";
+    public static final String BASE_URL = "http://192.168.1.13:8000/api/";
 
     // Endpoint names (we add more in each stage)
     public static final String PING = "ping.php";
@@ -22,6 +22,10 @@ public class ApiConfig {
     public static final String LOGIN    = "auth/login.php";
     public static final String LOGOUT   = "auth/logout.php";
     public static final String PROFILE  = "auth/profile.php";
+    public static final String VERIFY_EMAIL = "auth/verify_email.php";
+    public static final String RESEND_OTP   = "auth/resend_otp.php";
+    public static final String FORGOT_PASSWORD = "auth/forgot_password.php";
+    public static final String RESET_PASSWORD  = "auth/reset_password.php";
 
     private ApiConfig() { }
 }
